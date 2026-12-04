@@ -19,12 +19,8 @@ function viewTrainSetup() {
         <div>
           <label>نطاق الأسئلة</label>
           <select id="qScope">
-            <option value="all" selected>شامل الـ 5 مجموعات (${S.cards.length} نقطة)</option>
-            <option value="g0">المجموعة 1 (${getSliceOf5(S.cards,0).length} نقطة)</option>
-            <option value="g1">المجموعة 2 (${getSliceOf5(S.cards,1).length} نقطة)</option>
-            <option value="g2">المجموعة 3 (${getSliceOf5(S.cards,2).length} نقطة)</option>
-            <option value="g3">المجموعة 4 (${getSliceOf5(S.cards,3).length} نقطة)</option>
-            <option value="g4">المجموعة 5 (${getSliceOf5(S.cards,4).length} نقطة)</option>
+            <option value="all" selected>شامل كل الأجزاء (${S.cards.length} نقطة)</option>
+            ${Array.from({ length: getGroupCount(S.cards.length) }, (_, idx) => `<option value="g${idx}">الجزء ${idx + 1} (${getSliceDynamic(S.cards, idx, getGroupCount(S.cards.length)).length} نقطة)</option>`).join('')}
             ${S.lectures.map(l => `<option value="lec:${l.id}">${esc(l.name)}</option>`).join('')}
           </select>
         </div>
@@ -117,7 +113,7 @@ function viewExamsList() {
 
     <div class="card">
       <div class="between">
-        <div><h2>الـ 5 امتحانات التقييمية</h2><p class="mut">امتحانات شاملة بمؤقت وتصحيح نهائي — كل امتحان يغطي 20% مختلفة من المنهج.</p></div>
+        <div><h2>الامتحانات التقييمية (${getGroupCount(S.cards.length)})</h2><p class="mut">امتحانات شاملة بمؤقت وتصحيح نهائي — مقسّمة بذكاء على أجزاء المنهج.</p></div>
         <select id="m5CountSel" style="width:auto;min-width:135px">
           <option value="15" ${S.masterExamCount===15?'selected':''}>15 سؤال / امتحان</option>
           <option value="25" ${S.masterExamCount===25?'selected':''}>25 سؤال / امتحان</option>
@@ -126,7 +122,7 @@ function viewExamsList() {
       </div>
     </div>
 
-    ${[0,1,2,3,4].map(idx => {
+    ${Array.from({ length: getGroupCount(S.cards.length) }, (_, idx) => {
       const slice = getSliceOf5(S.cards, idx), saved = S.masterExams[idx];
       const hasScore = saved && saved.score !== null && saved.score !== undefined;
       const targetN = Math.min(S.masterExamCount || 25, Math.max(6, slice.length));
