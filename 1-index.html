@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="My Exam Pro">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0F766E">
+<title>My Exam Pro — منصة المراجعة والاختبارات الطبية</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<link rel="stylesheet" href="css/theme.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="top-r">
+    <button class="ibtn back-top hide" id="btnTopBack" title="رجوع"></button>
+    <div class="brand" id="brandBtn">
+      <div class="brand-ic" id="brandLogo"></div>
+      <span>My Exam</span>
+      <span class="brand-sub">PRO</span>
+    </div>
+  </div>
+  <div class="top-l">
+    <button class="ibtn" id="btnToggleSb" title="محاضراتي"></button>
+    <button class="ibtn icon-only" id="btnTheme" title="تبديل المظهر"></button>
+    <button class="ibtn icon-only" id="btnSettings" title="الإعدادات"></button>
+  </div>
+</header>
+
+<div class="sb-overlay" id="sbOverlay"></div>
+
+<div class="shell">
+  <main id="app"></main>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="sb-head">
+      <b id="sbTitle"></b>
+      <div class="flex" style="gap:5px">
+        <button class="ibtn icon-only" id="sbNewBtn" title="رفع محاضرة جديدة"></button>
+        <button class="ibtn icon-only" id="sbCloseBtn" title="إغلاق"></button>
+      </div>
+    </div>
+    <div class="sb-body" id="sbBody"></div>
+  </aside>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<!-- Leave Warning Popup -->
+<div id="exitModal" class="modal-bg hide">
+  <div class="modal-box" style="text-align:center;max-width:380px">
+    <div class="exit-ic" id="exitModalIcon"></div>
+    <h2 id="exitModalTitle">هل تريد المغادرة؟</h2>
+    <p class="mut" id="exitModalDesc">سيتم حفظ تقدمك تلقائياً لتتمكن من المتابعة في أي وقت.</p>
+    <div class="grid2" style="margin-top:16px">
+      <button class="btn sec" id="exitCancelBtn">البقاء هنا</button>
+      <button class="btn" id="exitConfirmBtn">خروج وحفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- Settings + Admin Modal -->
+<div id="settingsModal" class="modal-bg hide">
+  <div class="modal-box">
+    <div class="between" style="margin-bottom:10px">
+      <h2 style="margin:0">الإعدادات</h2>
+      <button class="ibtn icon-only" id="closeSettings"></button>
+    </div>
+    <div class="grid2">
+      <div style="grid-column:1/-1">
+        <label>وضع التشغيل (المحرك المزدوج السريع)</label>
+        <select id="mEngineMode">
+          <option value="dual_auto">مدمج تلقائي (OpenRouter السريع + Gemini المباشر كاحتياط/توازي)</option>
+          <option value="openrouter_only">OpenRouter فقط (1.23s — أسرع استجابة)</option>
+          <option value="gemini_only">Google Gemini المباشر فقط (AQ / AIza)</option>
+        </select>
+      </div>
+      <div style="grid-column:1/-1">
+        <label>مفتاح OpenRouter المدفوع</label>
+        <input id="mOrKey" type="password" class="en" placeholder="sk-or-v1-...">
+      </div>
+      <div style="grid-column:1/-1">
+        <label>مفتاح Google Gemini المباشر المدفوع</label>
+        <input id="mGemKey" type="password" class="en" placeholder="AQ... أو AIza...">
+      </div>
+      <div>
+        <label>الموديل الأساسي (OpenRouter)</label>
+        <select id="mOrPrimary">
+          <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview (1.23s - الأسرع)</option>
+          <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (1.35s - الأوفر)</option>
+          <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B (1.43s)</option>
+          <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (1.50s)</option>
+          <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini (1.84s)</option>
+        </select>
+      </div>
+      <div>
+        <label>البديل الأول (OpenRouter)</label>
+        <select id="mOrFallback1">
+          <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (1.35s - الأوفر)</option>
+          <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview (1.23s)</option>
+          <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B (1.43s)</option>
+          <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini (1.84s)</option>
+        </select>
+      </div>
+      <div>
+        <label>موديل Gemini المباشر الأساسي</label>
+        <select id="mGemPrimary">
+          <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (4.2s - ثابت 14/15)</option>
+          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview (4.5s)</option>
+          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+        </select>
+      </div>
+      <div>
+        <label>موديل الصور والرسومات (OCR)</label>
+        <input id="mOrVis" class="en">
+      </div>
+    </div>
+
+    <div class="admin-box">
+      <div class="between">
+        <b>تقرير الاستهلاك (للأدمن فقط)</b>
+        <button class="btn sm sec" id="btnResetCost" style="padding:3px 9px;font-size:11.5px">تصفير</button>
+      </div>
+      <div class="admin-grid" id="adminCostGrid"></div>
+    </div>
+
+    <button class="btn" id="saveSettingsBtn" style="margin-top:14px">حفظ الإعدادات</button>
+  </div>
+</div>
+
+<script src="js/secrets.js"></script>
+<script src="js/core.js"></script>
+<script src="js/ai-engine.js"></script>
+<script src="js/ingestion.js"></script>
+<script src="js/study-mode.js"></script>
+<script src="js/exam-mode.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

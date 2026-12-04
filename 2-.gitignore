@@ -1,0 +1,4 @@
+# Keep API keys out of GitHub!
+js/secrets.js
+.env
+.DS_Store
