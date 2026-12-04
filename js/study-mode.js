@@ -125,11 +125,11 @@ function viewUpload() {
     const onProg = (pct, msg) => { $('#pMsg').textContent = msg; $('#pPct').textContent = `${pct}%`; $('#pBar').style.width = pct + '%'; };
     try {
       const res = await runEngineering(pendingSources, pastedVal, $('#chkOcr')?.checked, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg);
-      S.lectures = res.lectures; S.kb = res.kb; S.cards = res.cards;
+      S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.kb = res.kb; S.cards = res.cards;
       S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.masterExams = {}; S.coveredIds = [];
       S.savedGroup = null; S.savedQuiz = null; S.view = 'hub';
       pendingSources = []; activeGroup = null; activeQuiz = null; prefetchedChecks = {};
-      addWorkspace(res.title, { lectures: S.lectures, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], masterExams: {}, coveredIds: [] });
+      addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], masterExams: {}, coveredIds: [] });
       setTimeout(render, 350);
     } catch (e) {
       onProg(0, e.message); showToast(e.message, 'err');
@@ -315,8 +315,11 @@ function renderColorCard(c) {
       `}
     </div>
     <div class="card-foot">
-      <span class="flex" style="gap:5px">${IC.bookmark('sm')} <span dir="ltr">${c.compObj ? 'Comparison' : `${esc(c.lecName)} · Slide ${c.slide}`}</span></span>
-      <button class="sb-del" data-del-card="${c.id}" title="حذف الكارت">${IC.trash('sm')}</button>
+      <button class="btn sm soft" data-ask-card="${c.id}" style="padding:6px 13px;min-height:34px;font-size:12.5px">${IC.msg('sm')} <span>اسأل / بسّطهالي</span></button>
+      <div class="flex" style="gap:6px">
+        <span class="mut" dir="ltr" style="font-size:11.5px">${c.compObj ? 'Comparison' : `Slide ${c.slide}`}</span>
+        <button class="sb-del" data-del-card="${c.id}" title="حذف الكارت">${IC.trash('sm')}</button>
+      </div>
     </div>
   </div>`;
 }
