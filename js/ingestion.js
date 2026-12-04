@@ -9,41 +9,88 @@ function fixVagueAr(title, ar) {
 
 function buildUnifiedCards(kb) {
   const cards = [];
-  kb.defs.forEach(x => {
-    if (!x.term || (!x.en && !x.ar)) return;
-    cards.push({ id: x.id, cat: 'def', type: 'تعريف', topic: x.topic || '', lec: x.lec, lecName: x.lecName, slide: x.slide, title: x.term, en: x.en, ar: fixVagueAr(x.term, x.ar), key: x.key || '', hi: !!x.hi });
-  });
-  kb.comps.forEach(x => {
-    if (!x.title) return;
-    cards.push({
-      id: x.id, cat: 'comp', type: 'مقارنة شاملة', topic: x.topic || 'Comparison', lec: x.lec || 'ALL', lecName: x.lecName || 'مقارنة شاملة', slide: x.slide || 1,
-      title: x.title,
-      en: (x.rows || []).map(r => `${r.f}: ${x.colA} (${r.a}) vs ${x.colB} (${r.b})`).join(' | '),
-      ar: x.tip || 'مقارنة شاملة بين موضوعين مهمين.',
-      key: x.tip || '', compObj: x, hi: true
+  const typeMap = { def: 'مفهوم / تعريف', cause: 'سبب / آلية', func: 'وظيفة / تطبيق', list: 'قائمة / خطوات' };
+
+  if (Array.isArray(kb.notes) && kb.notes.length) {
+    kb.notes.forEach((x, idx) => {
+      if (!x.title || (!x.en && !x.ar)) return;
+      const cat = ['def', 'cause', 'func', 'list'].includes(x.cat) ? x.cat : 'def';
+      const items = Array.isArray(x.items) && x.items.length ? x.items : null;
+      cards.push({
+        id: x.id,
+        cat,
+        type: typeMap[cat] || 'مفهوم',
+        topic: x.topic || '',
+        lec: x.lec,
+        lecIdx: x.lecIdx || 1,
+        lecName: x.lecName,
+        slide: Number(x.slide) || 1,
+        seq: x.seq ?? idx,
+        title: x.title,
+        en: x.en || (items ? items.join(' • ') : ''),
+        items,
+        ar: fixVagueAr(x.title, x.ar),
+        hi: !!x.hi
+      });
     });
-  });
-  kb.causes.forEach(x => {
-    if (!x.title || (!x.en && !x.ar)) return;
-    cards.push({ id: x.id, cat: 'cause', type: 'سبب / آلية', topic: x.topic || '', lec: x.lec, lecName: x.lecName, slide: x.slide, title: x.title, en: x.en, ar: fixVagueAr(x.title, x.ar), key: x.key || '', hi: !!x.hi });
-  });
-  kb.funcs.forEach(x => {
-    if (!x.title || (!x.en && !x.ar)) return;
-    cards.push({ id: x.id, cat: 'func', type: 'وظيفة / مثال', topic: x.topic || '', lec: x.lec, lecName: x.lecName, slide: x.slide, title: x.title, en: x.en, ar: fixVagueAr(x.title, x.ar), key: x.key || '', hi: !!x.hi });
-  });
-  kb.lists.forEach(x => {
-    if (!x.title || !Array.isArray(x.items) || !x.items.length) return;
-    cards.push({ id: x.id, cat: 'list', type: 'قائمة / أرقام', topic: x.topic || '', lec: x.lec, lecName: x.lecName, slide: x.slide, title: x.title, en: x.items.join(' • '), ar: fixVagueAr(x.title, x.ar), key: x.key || '', items: x.items, hi: true });
-  });
-  // Keep natural lecture & slide flow so groups 4 and 5 stay coherent and logical
-  cards.sort((a, b) => (a.lec || '').localeCompare(b.lec || '') || (a.slide || 0) - (b.slide || 0));
+  } else {
+    // Backward compatibility for previously saved workspaces
+    (kb.defs || []).forEach((x, idx) => {
+      if (!x.term || (!x.en && !x.ar)) return;
+      cards.push({ id: x.id, cat: 'def', type: 'مفهوم / تعريف', topic: x.topic || '', lec: x.lec, lecIdx: 1, lecName: x.lecName, slide: Number(x.slide) || 1, seq: idx, title: x.term, en: x.en, ar: fixVagueAr(x.term, x.ar), hi: !!x.hi });
+    });
+    (kb.causes || []).forEach((x, idx) => {
+      if (!x.title || (!x.en && !x.ar)) return;
+      cards.push({ id: x.id, cat: 'cause', type: 'سبب / آلية', topic: x.topic || '', lec: x.lec, lecIdx: 1, lecName: x.lecName, slide: Number(x.slide) || 1, seq: idx + 1000, title: x.title, en: x.en, ar: fixVagueAr(x.title, x.ar), hi: !!x.hi });
+    });
+    (kb.funcs || []).forEach((x, idx) => {
+      if (!x.title || (!x.en && !x.ar)) return;
+      cards.push({ id: x.id, cat: 'func', type: 'وظيفة / تطبيق', topic: x.topic || '', lec: x.lec, lecIdx: 1, lecName: x.lecName, slide: Number(x.slide) || 1, seq: idx + 2000, title: x.title, en: x.en, ar: fixVagueAr(x.title, x.ar), hi: !!x.hi });
+    });
+    (kb.lists || []).forEach((x, idx) => {
+      if (!x.title || !Array.isArray(x.items) || !x.items.length) return;
+      cards.push({ id: x.id, cat: 'list', type: 'قائمة / خطوات', topic: x.topic || '', lec: x.lec, lecIdx: 1, lecName: x.lecName, slide: Number(x.slide) || 1, seq: idx + 3000, title: x.title, en: x.items.join(' • '), items: x.items, ar: fixVagueAr(x.title, x.ar), hi: true });
+    });
+  }
+
+  // Strict sequential story flow: Lecture 1 Slide 1 -> Last Slide (Comparisons NEVER interrupt Slide 1!)
+  cards.sort((a, b) => (a.lecIdx - b.lecIdx) || (a.slide - b.slide) || (a.seq - b.seq));
   return cards;
 }
 
-function getSliceOf5(arr, idx) {
+function getCompCards(kb) {
+  return (kb.comps || []).filter(x => x && x.title).map(x => ({
+    id: x.id,
+    cat: 'comp',
+    type: 'مقارنة شاملة',
+    topic: 'مراجعة المقارنات',
+    lec: 'COMP',
+    lecName: 'مقارنة شاملة',
+    slide: 0,
+    title: x.title,
+    en: (x.rows || []).map(r => `${r.f}: ${x.colA} (${r.a}) vs ${x.colB} (${r.b})`).join(' | '),
+    ar: x.purpose || x.tip || 'مقارنة شاملة بين موضوعين مهمين.',
+    compObj: x,
+    hi: true
+  }));
+}
+
+function getGroupCount(totalCards) {
+  if (totalCards <= 14) return 2;
+  if (totalCards <= 24) return 3;
+  if (totalCards <= 38) return 4;
+  return 5;
+}
+
+function getSliceDynamic(arr, idx, totalGroups) {
   const n = arr.length;
+  const g = Math.max(1, totalGroups || getGroupCount(n));
   if (!n) return [];
-  return arr.slice(Math.floor((idx * n) / 5), Math.floor(((idx + 1) * n) / 5));
+  return arr.slice(Math.floor((idx * n) / g), Math.floor(((idx + 1) * n) / g));
+}
+
+function getSliceOf5(arr, idx) {
+  return getSliceDynamic(arr, idx, getGroupCount(arr.length));
 }
 
 /* ==================== FILE READERS (WITH MEMORY CLEANUP) ==================== */
@@ -198,7 +245,7 @@ async function renderPageJpeg(page) {
 
 async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, isPastExam, onProg) {
   let budget = MAX_SLIDES_TOTAL;
-  const lectures = [], kb = { defs: [], comps: [], causes: [], funcs: [], lists: [] };
+  const lectures = [], kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
   const sources = [...sourceBasket];
   if (pastedText && pastedText.trim().length >= 30) {
     const pSlides = splitPlainText(pastedText.trim());
@@ -274,14 +321,14 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     const valid = slides.filter(s => s.t.length >= 20).map(s => ({ n: s.n, t: s.t.slice(0, 2600) }));
     if (!valid.length) throw new Error(`لم نجد نصاً مقروءاً في "${lecName}".`);
 
-    const cacheKey = `eng_v25_${isPastExam ? 'ex_' : ''}${hash}_${fromP}_${toP}`;
+    const cacheKey = `eng_v32_${isPastExam ? 'ex_' : ''}${hash}_${fromP}_${toP}`;
     let lecData = forceFresh ? null : await DB.get(cacheKey);
-    const hasCached = lecData && ((lecData.defs?.length || 0) + (lecData.causes?.length || 0) + (lecData.funcs?.length || 0) + (lecData.lists?.length || 0) > 0);
+    const hasCached = lecData && Array.isArray(lecData.notes) && lecData.notes.length > 0;
 
     if (hasCached) {
       onProg(basePct + 20, `${lecName}: جاهز فوراً!`);
     } else {
-      lecData = { defs: [], causes: [], funcs: [], lists: [] };
+      lecData = { notes: [] };
       const chunks = []; let curChunk = [], curChars = 0;
       for (const sl of valid) {
         if (curChunk.length >= CHUNK_SIZE || (curChunk.length && curChars + sl.t.length > MAX_CHUNK_CHARS)) {
@@ -291,7 +338,6 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       }
       if (curChunk.length) chunks.push(curChunk);
 
-      // Dynamic Sliding-Window Worker Pool: next chunk starts immediately when any worker finishes (no stalling!)
       const WORKERS = Math.min(chunks.length, valid.length > 100 ? 5 : 6);
       const chunkResults = new Array(chunks.length).fill(null);
       let nextIdx = 0, doneChunks = 0;
@@ -308,7 +354,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
           const res = await callAI(
             PROMPT_EXTRACT_CHUNK(part, lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 200)}` : '', isPastExam),
-            true, 3800, null, 22000
+            true, 4200, null, 24000
           ).catch(() => null);
 
           chunkResults[myIdx] = res;
@@ -321,16 +367,21 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       await Promise.all(Array.from({ length: WORKERS }, () => worker()));
 
       for (const res of chunkResults) {
-        if (!res) continue;
-        for (const k of ['defs', 'causes', 'funcs', 'lists']) if (Array.isArray(res[k])) lecData[k].push(...res[k]);
+        if (res && Array.isArray(res.notes)) lecData.notes.push(...res.notes);
       }
-      if (lecData.defs.length + lecData.causes.length + lecData.funcs.length + lecData.lists.length > 0) await DB.set(cacheKey, lecData);
+      if (lecData.notes.length > 0) await DB.set(cacheKey, lecData);
     }
 
     lectures.push({ id: lecId, name: `${lecName} (${fromP}–${toP})`, totalSlides: take, ocrCount });
-    for (const k of ['defs', 'causes', 'funcs', 'lists']) {
-      (lecData[k] || []).forEach((it, idx) => kb[k].push({ ...it, id: `${lecId}-${k}-${idx}`, lec: lecId, lecName }));
-    }
+    (lecData.notes || []).forEach((it, idx) => {
+      const cat = ['def', 'cause', 'func', 'list'].includes(it.cat) ? it.cat : 'def';
+      const noteObj = { ...it, cat, id: `${lecId}-n-${idx}`, lec: lecId, lecIdx: f + 1, lecName, seq: idx };
+      kb.notes.push(noteObj);
+      if (cat === 'def') kb.defs.push({ ...noteObj, term: noteObj.title });
+      else if (cat === 'cause') kb.causes.push(noteObj);
+      else if (cat === 'func') kb.funcs.push(noteObj);
+      else if (cat === 'list') kb.lists.push(noteObj);
+    });
   }
 
   const summaries = [
