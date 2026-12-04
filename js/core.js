@@ -189,6 +189,7 @@ let S = {
   shelf: 'defs',
   masterExamCount: 25,
   lectures: [],
+  rawSlides: {},
   kb: { defs: [], comps: [], causes: [], funcs: [], lists: [] },
   cards: [],
   groupDone: {},
@@ -214,7 +215,7 @@ function syncCurrentWorkspace() {
   const idx = workspaces.findIndex(w => w.id === currentWsId);
   if (idx >= 0) {
     workspaces[idx].data = {
-      lectures: S.lectures, kb: S.kb, cards: S.cards,
+      lectures: S.lectures, rawSlides: S.rawSlides || {}, kb: S.kb, cards: S.cards,
       groupDone: S.groupDone, flaggedIds: S.flaggedIds,
       wrongIds: S.wrongIds, masterExams: S.masterExams, coveredIds: S.coveredIds
     };
@@ -276,6 +277,7 @@ function loadWorkspace(id) {
   currentWsId = id;
   activeGroup = null; activeQuiz = null; prefetchedChecks = {};
   S.lectures = Array.isArray(ws.data?.lectures) ? ws.data.lectures : [];
+  S.rawSlides = ws.data?.rawSlides || {};
   S.kb = ws.data?.kb || { defs:[], comps:[], causes:[], funcs:[], lists:[] };
   S.cards = Array.isArray(ws.data?.cards) ? ws.data.cards : [];
   S.groupDone = ws.data?.groupDone || {};
