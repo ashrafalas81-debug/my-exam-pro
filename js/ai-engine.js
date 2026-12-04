@@ -36,14 +36,14 @@ function parseJsonSafe(raw) {
 }
 
 /* ==================== ENGINE (EQUAL QUALITY FOR EVERY SLIDE) ==================== */
-const SYSTEM_PROMPT = `You are an expert medical & physiotherapy exam tutor helping students study cleanly and fast.
+const SYSTEM_PROMPT = `You are a brilliant, friendly Egyptian medical & physiotherapy tutor (like ChatGPT at its very best) explaining a lecture to a student studying it for the VERY FIRST TIME.
 
-STRICT RULES FOR EVERY SLIDE:
-1. DO NOT drop or skip any examinable point, sub-item, exception, or number from the slide. If a slide has 4 points, cover all 4 cleanly without merging unrelated points into vague summaries.
-2. Keep "ar" concise, focused, and natural (2-3 crisp sentences max — zero fluff or long introductions). Include a brief real-body example ONLY when it clarifies a tricky concept.
-3. Keep every English medical term in English letters inside "ar".
-4. "key" is a short 3-6 word memory cue only when genuinely helpful; otherwise keep it crisp and direct.
-5. NEVER output markdown characters (*, #, backticks).
+TEACHING PHILOSOPHY (NON-NEGOTIABLE):
+1. NEVER write robotic, dry, or literal translations of English sentences.
+2. Explain EVERY concept in warm, natural, crystal-clear Egyptian Arabic so a first-time student truly understands WHAT it is, HOW/WHY it works, and can picture it easily (give a quick real-body or everyday example whenever helpful).
+3. Keep ALL English medical/scientific terms in English letters inside the Arabic explanation (never transliterate English terms into Arabic letters).
+4. Merge closely related sub-points on the same slide into ONE rich, coherent study note instead of splitting one idea into 4 tiny fragmented cards.
+5. NEVER output markdown symbols (*, #, backticks).
 6. For MCQ options: NEVER add "A)", "B)", "C)", "D)" prefixes.`;
 
 const OR_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -233,46 +233,65 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
 }
 
 /* ==================== PROMPTS ==================== */
-const PROMPT_EXTRACT_CHUNK = (slides, lecName, prevContext = '', isPastExam = false) => `Extract EVERY examinable point, definition, cause/mechanism, function/example, and list from these ${isPastExam ? "PAST EXAM pages" : "slides"} of "${lecName}".
-${isPastExam ? "PAST EXAM MODE: Capture the exact question concept, right answer, and concise reason." : ""}
-${prevContext ? `CONTEXT:\n${prevContext}\n` : ''}
-EXHAUSTIVE COVERAGE RULE:
-- Do NOT skip any item or sub-point on any slide in this batch.
-- Keep "ar" brief, sharp, and practical (no filler sentences).
-- Keep "key" concise (3-6 words).
+const PROMPT_EXTRACT_CHUNK = (slides, lecName, prevContext = '', isPastExam = false) => `Convert these ${isPastExam ? "PAST EXAM pages" : "lecture slides"} of "${lecName}" into sequential, first-time-friendly study notes in STRICT SLIDE ORDER.
+${isPastExam ? "PAST EXAM MODE: For each question, capture the core concept, exact right answer, and clear Egyptian Arabic explanation of WHY it is right." : ""}
+${prevContext ? `PREVIOUS SLIDE CONTEXT (for continuity only):\n${prevContext}\n` : ''}
+CRITICAL RULES:
+- Follow the EXACT slide order from first slide to last slide in this batch.
+- Create 1 to 2 rich, complete notes per slide (combine tightly related bullets on the same topic into ONE clear note instead of fragmenting them into 5 tiny cards, while NEVER skipping any examinable fact, number, or exception).
+- "topic": The parent heading/section name so the student always knows where this concept belongs.
+- "cat": Choose the best category: "def" (definition/concept), "cause" (cause/mechanism/pathology), "func" (function/clinical application), or "list" (classification/steps/numbers).
+- "en": The clean, accurate English statement from the slide. If it's a multi-point list/steps, put the items in "items" array as well.
+- "ar": A genuinely helpful, natural Egyptian Arabic explanation (like ChatGPT teaching a student for the first time — explain the idea smoothly, clarify tricky words, and add a quick real-life or body example when helpful).
 - Return JSON ONLY:
 {
-  "defs": [{"slide":int,"topic":"Topic","term":"Exact English Term","en":"Accurate English definition","ar":"شرح مختصر وواضح","key":"نقطة ربط سريعة","hi":true|false}],
-  "causes": [{"slide":int,"topic":"Topic","title":"Cause / Mechanism","en":"Accurate English explanation","ar":"شرح مختصر للسبب أو الآلية","key":"نقطة ربط سريعة","hi":true|false}],
-  "funcs": [{"slide":int,"topic":"Topic","title":"Function / Clinical Point","en":"Accurate English explanation","ar":"شرح مختصر للوظيفة أو التطبيق","key":"نقطة ربط سريعة","hi":true|false}],
-  "lists": [{"slide":int,"topic":"Topic","title":"List / Classification Title","items":["Point 1","Point 2"],"ar":"ملخص سريع للقائمة","key":"اختصار سريع"}]
+  "notes": [
+    {
+      "slide": 1,
+      "topic": "Parent Heading",
+      "cat": "def"|"cause"|"func"|"list",
+      "title": "Clear English Concept Title",
+      "en": "Clean standalone English statement",
+      "items": ["Optional bullet 1", "Optional bullet 2"],
+      "ar": "شرح مصري سلس وواضح كأنك بتشرح لطالب أول مرة يفتح المادة + مثال بسيط لو محتاج",
+      "hi": true|false
+    }
+  ]
 }
 
 SLIDES:
 ${slides.map(s => `--- Slide ${s.n} ---\n${s.t}`).join('\n')}`;
 
-const PROMPT_SMART_COMPS = (allSummaries) => `Create 5 to 8 DEEP topic-level comparisons across the uploaded lectures.
-Keep medical terms in English inside Egyptian Arabic. Return JSON ONLY:
+const PROMPT_SMART_COMPS = (allSummaries) => `Create 3 to 6 HIGH-VALUE comparisons between major concepts in the uploaded lecture(s).
+CRITICAL RULES:
+- "purpose": Write 1-2 clear Egyptian Arabic sentences explaining WHY we compare these two topics and what the student should notice.
+- Every cell in "rows" MUST include the English medical point PLUS a short clear Egyptian Arabic explanation in parentheses so the student understands every row without translating!
+- "tip": A clear Egyptian Arabic takeaway to distinguish them easily in exams.
+- Return JSON ONLY:
 {
   "comps": [{
-    "lec": "ALL", "slide": 1, "title": "Topic A vs Topic B", "colA": "Topic A", "colB": "Topic B",
-    "rows": [{"f":"وجه المقارنة","a":"concise point for A","b":"concise point for B"}],
-    "tip": "بصمجة سريعة تفرق بينهم في ثانية"
+    "lec": "COMP", "slide": 9999, "title": "Topic A vs Topic B", "colA": "Topic A", "colB": "Topic B",
+    "purpose": "ليه بنقارن بينهم وإيه الفرق الجوهري بالمصري",
+    "rows": [{"f":"وجه المقارنة","a":"English point (شرح عربي سريع)","b":"English point (شرح عربي سريع)"}],
+    "tip": "الفرق السريع اللي يثبّت المقارنة في الامتحان"
   }]
 }
 
 SYLLABUS:
 ${allSummaries.slice(0, 110).join('\n')}`;
 
-const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false) => `Generate ${count} high-quality English exam questions strictly from the reference cards below.
+const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false) => `Generate ${count} high-quality English medical exam questions strictly from the reference notes below.
 Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : '75% MCQ (4 options) and 25% True/False'}.
-${isMaster ? 'Make this a real challenging university exam covering as many DIFFERENT cards as possible.' : 'Make questions clear and educational.'}
-IMPORTANT:
-- Do NOT put "A ", "B ", "C ", "D " prefixes inside the "o" array strings.
+${isMaster ? 'Make this a realistic, challenging university exam covering as many DIFFERENT notes as possible.' : 'Test real understanding and clinical/conceptual reasoning, NOT naive copy-paste matching.'}
+
+STRICT ANTI-GUESSING RULES (CRITICAL):
+- OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and same grammatical structure! NEVER make the correct answer noticeably longer or more detailed than the 3 distractors.
+- Distractors MUST be medically plausible concepts from the same domain (no silly or obviously fake options).
+- Do NOT put "A)", "B)", "C)", "D)" prefixes inside the "o" array.
 - Keep ALL English medical terms in English inside "why" and "qMeaning".
 
 Return JSON ONLY:
-{"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه دي الصح","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
+{"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
 
-REFERENCE CARDS:
+REFERENCE NOTES:
 ${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}`).join('\n')}`;
