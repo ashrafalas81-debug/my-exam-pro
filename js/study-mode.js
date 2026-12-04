@@ -171,7 +171,7 @@ function viewHub() {
         <div class="mode-ic">${IC.book('xl')}</div>
         <b>المذاكرة</b>
         <small>كروت بملء الشاشة مع تايمر جلسة وتصنيفات منظمة</small>
-        <span class="mode-tag">5 مجموعات · ${S.cards.length} نقطة</span>
+        <span class="mode-tag">${getGroupCount(S.cards.length)} مجموعات · ${S.cards.length} نقطة</span>
       </button>
 
       <button class="mode-tile" id="goTrain">
@@ -185,7 +185,7 @@ function viewHub() {
         <div class="mode-ic">${IC.trophy('xl')}</div>
         <b>الامتحان الحقيقي</b>
         <small>اختبار تقييمي جاد بتايمر عد تنازلي بدون تلميحات</small>
-        <span class="mode-tag">5 امتحانات شاملة</span>
+        <span class="mode-tag">${getGroupCount(S.cards.length)} امتحانات شاملة</span>
       </button>
     </div>
   </div>`;
@@ -218,48 +218,63 @@ function viewHub() {
 
 /* ==================== VIEW 4: ISOLATED 5 REVISION GROUPS ==================== */
 function viewRevGroups() {
-  const doneCount = Object.keys(S.groupDone).length;
+  const gCount = getGroupCount(S.cards.length);
+  const doneCount = Object.keys(S.groupDone).filter(k => +k < gCount).length;
+  const compCards = getCompCards(S.kb);
+
   $('#app').innerHTML = `
   <div class="anim-in">
     <div class="view-head">
-      <div class="flex" style="font-size:20px;font-weight:900">${IC.layers('sm')} <span>المراجعة</span></div>
+      <div class="flex" style="font-size:20px;font-weight:900">${IC.layers('sm')} <span>المذاكرة بالتسلسل</span></div>
       <div class="flex">
         <button class="btn sm soft" id="goShelves">${IC.grid('sm')} <span>التصنيفات</span></button>
-        
       </div>
     </div>
 
     <div class="card">
       <div class="between">
-        <div><h2>المجموعات الـ 5</h2><p class="mut">كل مجموعة تغطي 20% من المنهج مع سؤال تثبيت سريع كل 4 كروت.</p></div>
-        <span class="badge grn">${IC.checkCircle('sm')} <span>أنجزت ${doneCount}/5</span></span>
+        <div><h2>مجموعات المذاكرة (${gCount})</h2><p class="mut">مرتبة بالتسلسل الفعلي للسلايدات من البداية للنهاية مع سؤال تثبيت سريع كل 4 كروت.</p></div>
+        <span class="badge grn">${IC.checkCircle('sm')} <span>أنجزت ${doneCount}/${gCount}</span></span>
       </div>
     </div>
 
-    ${[0,1,2,3,4].map(gIdx => {
-      const gCards = getSliceOf5(S.cards, gIdx), isDone = !!S.groupDone[gIdx];
+    ${Array.from({ length: gCount }, (_, gIdx) => {
+      const gCards = getSliceDynamic(S.cards, gIdx, gCount), isDone = !!S.groupDone[gIdx];
       return `
       <div class="group-card ${isDone?'done':''}">
         <div>
-          <div class="flex"><b>المجموعة ${gIdx + 1}</b> ${isDone ? `<span class="badge grn">${IC.check('sm')} <span>مكتملة</span></span>` : ''}</div>
+          <div class="flex"><b>الجزء ${gIdx + 1}</b> ${isDone ? `<span class="badge grn">${IC.check('sm')} <span>مكتمل</span></span>` : ''}</div>
           <div class="mut">${gCards.length} نقطة${gCards.length ? ` · شرائح S${gCards[0].slide}–S${gCards[gCards.length-1].slide}` : ''}</div>
         </div>
         <button class="btn sm ${isDone?'sec':''}" data-open-g="${gIdx}" ${!gCards.length?'disabled':''}><span>${isDone ? 'مراجعة' : 'ابدأ الآن'}</span> ${IC.arrowL('sm')}</button>
       </div>`;
     }).join('')}
 
+    ${compCards.length ? `
+      <div class="group-card" style="border-color:var(--pri-b)">
+        <div>
+          <div class="flex"><b>المقارنات الشاملة</b> <span class="badge pri">${compCards.length} مقارنات</span></div>
+          <div class="mut">مراجعة نهائية بعد فهم الأجزاء — كل مقارنة مشروحة بالعربي والإنجليزي</div>
+        </div>
+        <button class="btn sm soft" id="openComps"><span>فتح المقارنات</span> ${IC.arrowL('sm')}</button>
+      </div>` : ''}
+
     ${S.wrongIds.length ? `<div class="card" style="border-color:var(--red-b)"><div class="between"><b class="flex" style="color:var(--red)">${IC.alert('sm')} <span>نقاط أخطأت فيها (${S.wrongIds.length})</span></b><button class="btn sm red" id="openWrong">راجع أخطائي</button></div></div>` : ''}
     ${S.flaggedIds.length ? `<div class="card"><div class="between"><b class="flex">${IC.star('sm')} <span>كروت معلّمة (${S.flaggedIds.length})</span></b><button class="btn sm soft" id="openFlagged">مراجعة الآن</button></div></div>` : ''}
   </div>`;
 
   $('#goShelves').onclick = () => goView('rev_shelves');
-  
 
   document.querySelectorAll('[data-open-g]').forEach(b => b.onclick = () => {
     const gIdx = +b.dataset.openG;
-    activeGroup = { gIdx, cards: getSliceOf5(S.cards, gIdx), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    activeGroup = { gIdx, cards: getSliceDynamic(S.cards, gIdx, gCount), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
     saveState(true); render();
   });
+  const oc = $('#openComps');
+  if (oc) oc.onclick = () => {
+    activeGroup = { gIdx: -3, cards: compCards, idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    saveState(true); render();
+  };
   const ow = $('#openWrong');
   if (ow) ow.onclick = () => {
     activeGroup = { gIdx: -2, cards: S.cards.filter(c => S.wrongIds.includes(c.id)), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
@@ -274,31 +289,33 @@ function viewRevGroups() {
 
 /* ==================== VIEW 5: ISOLATED CATEGORY SHELVES ==================== */
 function renderColorCard(c) {
+  const breadcrumb = c.compObj
+    ? 'مراجعة المقارنات الشاملة'
+    : `${esc(c.lecName)}${c.topic ? ' ← ' + esc(c.topic) : ''}${c.slide ? ' · Slide ' + c.slide : ''}`;
+
   return `
   <div class="ccard t-${c.cat} anim-in">
-    <div class="between">
-      <div class="flex" style="gap:6px">
-        <span class="badge ${c.cat}">${esc(c.type)}</span>
-        ${c.topic ? `<span class="badge">${esc(c.topic)}</span>` : ''}
+    <div>
+      <div class="between" style="margin-bottom:6px">
+        <span class="mut" style="font-size:12px;font-weight:700">${breadcrumb}</span>
+        ${c.hi ? '<span class="badge hi">مهم للامتحان</span>' : `<span class="badge pri">${esc(c.type)}</span>`}
       </div>
-      ${c.hi ? '<span class="badge hi">مهم</span>' : ''}
+      <div class="k-term">${esc(c.title)}</div>
+      ${c.compObj ? `
+        ${c.compObj.purpose ? `<div class="ar-explain" style="padding-bottom:10px">${fmtAr(c.compObj.purpose)}</div>` : ''}
+        <table class="tbl"><thead><tr><th>وجه المقارنة</th><th class="en">${esc(c.compObj.colA)}</th><th class="en">${esc(c.compObj.colB)}</th></tr></thead>
+        <tbody>${(c.compObj.rows||[]).map(r=>`<tr><td><b>${esc(r.f)}</b></td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>
+        ${c.compObj.tip ? `<div class="key-line" style="margin-top:14px">${IC.bulb('sm')} <div>${fmtAr(c.compObj.tip)}</div></div>` : ''}
+      ` : `
+        <div class="en-block">
+          ${c.en ? `<div>${esc(c.en)}</div>` : ''}
+          ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
+        </div>
+        <div class="ar-explain">${fmtAr(c.ar)}</div>
+      `}
     </div>
-    <div class="k-term">${esc(c.title)}</div>
-    ${c.compObj ? `
-      <table class="tbl"><thead><tr><th>المقارنة</th><th class="en">${esc(c.compObj.colA)}</th><th class="en">${esc(c.compObj.colB)}</th></tr></thead>
-      <tbody>${(c.compObj.rows||[]).map(r=>`<tr><td><b>${esc(r.f)}</b></td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>
-      ${c.compObj.tip ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.compObj.tip)}</div></div>` : ''}
-    ` : (c.items ? `
-      <div class="en-block"><ul style="margin:0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:3px 0">${esc(x)}</li>`).join('')}</ul></div>
-      <div class="ar-explain">${fmtAr(c.ar)}</div>
-      ${c.key ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.key)}</div></div>` : ''}
-    ` : `
-      <div class="en-block">${esc(c.en)}</div>
-      <div class="ar-explain">${fmtAr(c.ar)}</div>
-      ${c.key ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.key)}</div></div>` : ''}
-    `)}
     <div class="card-foot">
-      <span class="flex" style="gap:5px">${IC.bookmark('sm')} <span dir="ltr">${esc(c.lecName)} · S${c.slide}</span></span>
+      <span class="flex" style="gap:5px">${IC.bookmark('sm')} <span dir="ltr">${c.compObj ? 'Comparison' : `${esc(c.lecName)} · Slide ${c.slide}`}</span></span>
       <button class="sb-del" data-del-card="${c.id}" title="حذف الكارت">${IC.trash('sm')}</button>
     </div>
   </div>`;
@@ -327,7 +344,8 @@ function viewRevShelves() {
   const paint = () => {
     const map = { defs:'def', comps:'comp', causes:'cause', funcs:'func', lists:'list' };
     const q = shelfSearchQ.trim().toLowerCase();
-    const list = S.cards.filter(c => c.cat === map[S.shelf] && (!q || (c.title||'').toLowerCase().includes(q) || (c.ar||'').toLowerCase().includes(q) || (c.en||'').toLowerCase().includes(q)));
+    const sourceList = S.shelf === 'comps' ? getCompCards(S.kb) : S.cards.filter(c => c.cat === map[S.shelf]);
+    const list = sourceList.filter(c => !q || (c.title||'').toLowerCase().includes(q) || (c.ar||'').toLowerCase().includes(q) || (c.en||'').toLowerCase().includes(q));
     $('#shelfCards').innerHTML = list.length ? list.map(renderColorCard).join('') : '<div class="card mut" style="text-align:center">لا توجد نتائج.</div>';
   };
   paint();
@@ -420,7 +438,7 @@ function renderActiveGroup() {
   }
 
   const c = g.cards[g.idx], isFlagged = S.flaggedIds.includes(c.id);
-  const titleLabel = g.gIdx >= 0 ? `المجموعة ${g.gIdx + 1}` : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة');
+  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -3 ? 'المقارنات الشاملة' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة'));
   $('#app').innerHTML = `
   <div class="fs-shell">
     <div class="fs-bar">
