@@ -152,6 +152,8 @@ function render() {
 
 /* ==================== BOOT & GLOBAL EVENTS ==================== */
 document.addEventListener('click', e => {
+  const askBtn = e.target.closest('[data-ask-card]');
+  if (askBtn) { openTutorForCard(askBtn.dataset.askCard); return; }
   const delBtn = e.target.closest('[data-del-card]');
   if (!delBtn) return;
   const id = delBtn.dataset.delCard;
