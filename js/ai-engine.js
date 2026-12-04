@@ -41,7 +41,7 @@ const SYSTEM_PROMPT = `You are a brilliant, friendly Egyptian medical & physioth
 TEACHING PHILOSOPHY (NON-NEGOTIABLE):
 1. NEVER write robotic, dry, or literal translations of English sentences.
 2. Explain EVERY concept in warm, natural, crystal-clear Egyptian Arabic so a first-time student truly understands WHAT it is, HOW/WHY it works, and can picture it easily (give a quick real-body or everyday example whenever helpful).
-3. Keep ALL English medical/scientific terms in English letters inside the Arabic explanation (never transliterate English terms into Arabic letters).
+3. Keep ALL English medical/scientific terms cleanly in English letters inside the Arabic explanation WITHOUT wrapping them in unnecessary parentheses, and never transliterate them into Arabic letters.
 4. Merge closely related sub-points on the same slide into ONE rich, coherent study note instead of splitting one idea into 4 tiny fragmented cards.
 5. NEVER output markdown symbols (*, #, backticks).
 6. For MCQ options: NEVER add "A)", "B)", "C)", "D)" prefixes.`;
@@ -230,6 +230,79 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
     } catch (err) { if (err.fatal) continue; }
   }
   return '';
+}
+
+
+/* ==================== SMART TUTOR MULTI-TURN CHAT ENGINE ==================== */
+const TUTOR_SYSTEM_PROMPT = `You are a brilliant, friendly Egyptian medical & physiotherapy tutor (matching ChatGPT's exact warmth, clarity, and intelligence).
+A student is currently studying a specific slide/card and clicked "Ask / Simplify" to talk to you.
+
+STYLE & BALANCE RULES (CRITICAL):
+1. NEITHER rambly NOR overly brief: Give a clear, complete, well-paced explanation (typically 3 to 6 short lines or clean bullet points) that actually makes the student say "آه فهمت!".
+2. Speak in natural, smooth Egyptian Arabic — friendly and respectful like a favorite professor or smart senior colleague.
+3. Keep English medical/scientific terms cleanly in English letters inside the Arabic sentences (NO awkward parentheses around every term, NO Arabic transliteration of English terms).
+4. Include 1 quick, relatable real-body or everyday example whenever it helps the concept click.
+5. Stay grounded in the provided slide & card context, and connect smoothly to broader medical understanding if the student asks a follow-up question.
+6. NEVER use markdown symbols like **, *, #, or backticks. Use simple line breaks and "• " for bullet points.`;
+
+async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
+  const routes = getTextRouteChain();
+  if (!routes.length) throw new Error('أضف مفتاح API واحد على الأقل في الإعدادات');
+
+  let lastErr = null;
+  for (let pass = 0; pass < 2; pass++) {
+    const now = Date.now();
+    const candidates = pass === 0
+      ? routes.filter(r => !modelCooldowns[`${r.prov}:${r.model}`] || now >= modelCooldowns[`${r.prov}:${r.model}`])
+      : routes;
+    const runList = candidates.length ? candidates : routes;
+
+    for (const route of runList) {
+      try {
+        if (route.prov === 'or') {
+          return await callOpenRouterModel(route.model, messages, false, maxTok, timeoutMs);
+        } else {
+          // Direct Gemini multi-turn conversion
+          const sysMsg = messages.find(m => m.role === 'system')?.content || '';
+          const key = (cfg.gemKey || '').trim();
+          if (!key) throw Object.assign(new Error('مفتاح Gemini غير موجود'), { fatal: true });
+          const contents = messages
+            .filter(m => m.role !== 'system')
+            .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+          const url = `${GEM_BASE}/${encodeURIComponent(route.model)}:generateContent?key=${encodeURIComponent(key)}`;
+          const body = {
+            contents,
+            generationConfig: { temperature: 0.3, maxOutputTokens: maxTok }
+          };
+          if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg }] };
+          const res = await fetchTimeout(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          }, timeoutMs);
+          if (res.status === 401 || res.status === 403) {
+            modelCooldowns['gem:' + route.model] = Date.now() + 300000;
+            throw new Error('مفتاح Gemini المباشر غير صالح');
+          }
+          if (res.status === 429 || res.status >= 500 || res.status === 404) {
+            modelCooldowns['gem:' + route.model] = Date.now() + 15000;
+            throw new Error('ضغط مؤقت على Gemini');
+          }
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error('تعذر الاتصال بسيرفر Gemini');
+          trackUsage(route.model, d.usageMetadata?.promptTokenCount || 0, d.usageMetadata?.candidatesTokenCount || 0);
+          const txt = d.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+          if (!txt.trim()) throw new Error('رد فارغ');
+          return cleanTxt(txt);
+        }
+      } catch (err) {
+        if (err.fatal) throw err;
+        lastErr = err;
+      }
+    }
+    if (pass === 0) await sleep(300);
+  }
+  throw new Error(lastErr ? lastErr.message : 'تعذر الاتصال — حاول مرة أخرى');
 }
 
 /* ==================== PROMPTS ==================== */
