@@ -1,0 +1,459 @@
+// Module 4: Upload, Main Hub, Revision Groups, Shelves & Fullscreen Study Deck
+/* ==================== VIEW 1: UPLOAD (CLEAN, NO DEMO CLUTTER) ==================== */
+function viewUpload() {
+  $('#app').innerHTML = `
+  <div class="card anim-in">
+    <div style="margin-bottom:16px">
+      <h1>ارفع مذكرتك أو امتحاناتك</h1>
+      <p class="mut">أضف ملفات PDF أو PowerPoint أو صور المحاضرات لتجهيز خطة المراجعة والاختبارات.</p>
+    </div>
+
+    <div class="dropzone" id="dz">
+      <div class="dz-ic">${IC.upload('lg')}</div>
+      <div style="font-weight:800;font-size:15.5px">اضغط لاختيار الملفات أو الصور</div>
+      <div class="mut" style="margin-top:3px">PDF · PPTX · DOCX · صور</div>
+      <input id="fi" type="file" accept=".pdf,.pptx,.docx,.txt,.md,image/*" multiple>
+    </div>
+
+    <div id="srcList" class="src-list"></div>
+    <div id="budgetWrap"></div>
+
+    <details style="margin-top:12px">
+      <summary>${IC.plus('sm')} <span>لصق نص مباشر أو خيارات إضافية</span></summary>
+      <div style="margin-top:8px">
+        <textarea id="pasteTxt" placeholder="الصق هنا أي ملخص أو أسئلة امتحان سابق..."></textarea>
+        <label class="chk-row"><input type="checkbox" id="chkExam"><span><b>وضع الامتحان السابق:</b> تحويل الأسئلة لكروت شرح وإجابة</span></label>
+        <label class="chk-row"><input type="checkbox" id="chkOcr"><span>تفعيل قراءة الرسومات والجداول المصورة</span></label>
+        <label class="chk-row"><input type="checkbox" id="chkFresh"><span>إعادة التجهيز من البداية</span></label>
+      </div>
+    </details>
+
+    <button class="btn" id="btnRun" style="margin-top:16px">${IC.bolt('sm')} <span>ابدأ المذاكرة الآن</span></button>
+
+    <div id="pBox" class="prog hide">
+      <div class="prog-row"><span id="pMsg" class="prog-msg">جاري التحضير...</span><b id="pPct" class="en" style="color:var(--pri)">0%</b></div>
+      <div class="bar"><i id="pBar" style="width:0%"></i></div>
+    </div>
+  </div>`;
+
+  function renderBasket() {
+    const listEl = $('#srcList'), bWrap = $('#budgetWrap');
+    if (!pendingSources.length) { listEl.innerHTML = ''; bWrap.innerHTML = ''; $('#btnRun').disabled = false; return; }
+    let totalSelected = 0;
+
+    listEl.innerHTML = pendingSources.map(s => {
+      const cnt = Math.max(1, s.to - s.from + 1);
+      totalSelected += cnt;
+      return `
+      <div class="src-item">
+        <div class="src-item-top">
+          <div class="src-name">${s.kind==='images'?IC.image('sm'):IC.file('sm')} <span class="nm">${esc(s.name)}</span> <span class="badge">${s.total}</span></div>
+          <button class="ibtn icon-only" data-rm-src="${s.id}" style="width:30px;height:30px">${IC.x('sm')}</button>
+        </div>
+        <div class="src-range">
+          <span>من:</span>
+          <div class="stepper">
+            <button type="button" data-step="${s.id}:from:-1">-</button>
+            <input type="number" min="1" max="${s.total}" value="${s.from}" data-src-from="${s.id}">
+            <button type="button" data-step="${s.id}:from:1">+</button>
+          </div>
+          <span>إلى:</span>
+          <div class="stepper">
+            <button type="button" data-step="${s.id}:to:-1">-</button>
+            <input type="number" min="1" max="${s.total}" value="${s.to}" data-src-to="${s.id}">
+            <button type="button" data-step="${s.id}:to:1">+</button>
+          </div>
+          <span class="mut" style="margin-inline-start:auto">المختار: <b>${cnt}</b></span>
+        </div>
+      </div>`;
+    }).join('');
+
+    const over = totalSelected > MAX_SLIDES_TOTAL;
+    const pct = Math.min(100, Math.round((totalSelected / MAX_SLIDES_TOTAL) * 100));
+    bWrap.innerHTML = `
+      <div class="budget-box ${over ? 'over' : ''}">
+        <div class="between"><b>${over ? 'قلّل عدد الصفحات' : 'إجمالي الصفحات المختارة'}</b><b class="en">${totalSelected} / ${MAX_SLIDES_TOTAL}</b></div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+      </div>`;
+    $('#btnRun').disabled = over;
+
+    listEl.querySelectorAll('[data-rm-src]').forEach(b => b.onclick = () => {
+      pendingSources = pendingSources.filter(x => x.id !== b.dataset.rmSrc); renderBasket();
+    });
+    listEl.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
+      const [id, field, delta] = b.dataset.step.split(':');
+      const s = pendingSources.find(x => x.id === id);
+      if (!s) return;
+      if (field === 'from') {
+        s.from = Math.max(1, Math.min(s.total, s.from + (+delta)));
+        if (s.to < s.from) s.to = s.from;
+      } else {
+        s.to = Math.max(s.from, Math.min(s.total, s.to + (+delta)));
+      }
+      renderBasket();
+    });
+    listEl.querySelectorAll('[data-src-from]').forEach(inp => inp.onchange = () => {
+      const s = pendingSources.find(x => x.id === inp.dataset.srcFrom);
+      if (!s) return;
+      s.from = Math.max(1, Math.min(s.total, parseInt(inp.value, 10) || 1));
+      if (s.to < s.from) s.to = s.from;
+      renderBasket();
+    });
+    listEl.querySelectorAll('[data-src-to]').forEach(inp => inp.onchange = () => {
+      const s = pendingSources.find(x => x.id === inp.dataset.srcTo);
+      if (!s) return;
+      s.to = Math.max(s.from, Math.min(s.total, parseInt(inp.value, 10) || s.total));
+      renderBasket();
+    });
+  }
+
+  renderBasket();
+  $('#dz').onclick = e => { if (e.target !== $('#fi')) $('#fi').click(); };
+  $('#fi').onclick = e => e.stopPropagation();
+  $('#fi').onchange = async () => {
+    if (!$('#fi').files.length) return;
+    await inspectAndAddFiles($('#fi').files);
+    $('#fi').value = '';
+    renderBasket();
+  };
+
+  $('#btnRun').onclick = async () => {
+    const pastedVal = ($('#pasteTxt')?.value || '').trim();
+    if (!pendingSources.length && pastedVal.length < 30) { showToast('أضف ملفاً أو صوراً أولاً', 'err'); return; }
+    isEngineeringBusy = true;
+    $('#btnRun').disabled = true; $('#pBox').classList.remove('hide');
+    const onProg = (pct, msg) => { $('#pMsg').textContent = msg; $('#pPct').textContent = `${pct}%`; $('#pBar').style.width = pct + '%'; };
+    try {
+      const res = await runEngineering(pendingSources, pastedVal, $('#chkOcr')?.checked, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg);
+      S.lectures = res.lectures; S.kb = res.kb; S.cards = res.cards;
+      S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.masterExams = {}; S.coveredIds = [];
+      S.savedGroup = null; S.savedQuiz = null; S.view = 'hub';
+      pendingSources = []; activeGroup = null; activeQuiz = null; prefetchedChecks = {};
+      addWorkspace(res.title, { lectures: S.lectures, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], masterExams: {}, coveredIds: [] });
+      setTimeout(render, 350);
+    } catch (e) {
+      onProg(0, e.message); showToast(e.message, 'err');
+    } finally {
+      isEngineeringBusy = false;
+      $('#btnRun').disabled = false;
+    }
+  };
+}
+
+/* ==================== VIEW 2: CLEAN 3-MODE MAIN HUB ==================== */
+function viewHub() {
+  const resumeHtml = (S.savedQuiz ? `
+    <div class="resume-banner">
+      <div class="flex">${IC.clock('sm')} <div><b>لديك ${S.savedQuiz.type === 'master' ? 'امتحان حقيقي' : 'تدريب ذكي'} غير مكتمل</b><div class="mut">السؤال ${S.savedQuiz.i + 1} من ${S.savedQuiz.qs.length}</div></div></div>
+      <div class="flex"><button class="btn sm" id="btnResQ">استكمال</button><button class="btn sm sec" id="btnDropQ">إلغاء</button></div>
+    </div>` : '') + (S.savedGroup ? `
+    <div class="resume-banner">
+      <div class="flex">${IC.book('sm')} <div><b>لديك جلسة مذاكرة مفتوحة</b><div class="mut">الكارت ${S.savedGroup.idx + 1}</div></div></div>
+      <div class="flex"><button class="btn sm" id="btnResG">استكمال</button><button class="btn sm sec" id="btnDropG">إلغاء</button></div>
+    </div>` : '');
+
+  $('#app').innerHTML = `
+  <div class="anim-in">
+    ${resumeHtml}
+    <div class="view-head">
+      <div>
+        <h1>مساحة المذاكرة</h1>
+        <div class="mut">${S.lectures.length} مصادر · ${S.cards.length} نقطة مستخرجة</div>
+      </div>
+      <div class="flex">
+        <button class="btn sm soft" id="btnExportPdf">${IC.pdf('sm')} <span>ملزمة PDF</span></button>
+        <button class="btn sm sec" id="btnNewLec">${IC.plus('sm')} <span>رفع جديد</span></button>
+      </div>
+    </div>
+
+    <div class="mode-grid">
+      <button class="mode-tile" id="goStudy">
+        <div class="mode-ic">${IC.book('xl')}</div>
+        <b>المذاكرة</b>
+        <small>كروت بملء الشاشة مع تايمر جلسة وتصنيفات منظمة</small>
+        <span class="mode-tag">5 مجموعات · ${S.cards.length} نقطة</span>
+      </button>
+
+      <button class="mode-tile" id="goTrain">
+        <div class="mode-ic">${IC.target('xl')}</div>
+        <b>التدريب الذكي</b>
+        <small>أسئلة تعليمية مع شرح فوري ومساعدات فهم السؤال</small>
+        <span class="mode-tag">تعليمي · بدون ضغط</span>
+      </button>
+
+      <button class="mode-tile serious" id="goExams">
+        <div class="mode-ic">${IC.trophy('xl')}</div>
+        <b>الامتحان الحقيقي</b>
+        <small>اختبار تقييمي جاد بتايمر عد تنازلي بدون تلميحات</small>
+        <span class="mode-tag">5 امتحانات شاملة</span>
+      </button>
+    </div>
+  </div>`;
+
+  $('#btnExportPdf').onclick = exportPDF;
+  $('#btnNewLec').onclick = () => goView('upload');
+  $('#goStudy').onclick = () => goView('rev_groups');
+  $('#goTrain').onclick = () => goView('train_setup');
+  $('#goExams').onclick = () => goView('exams_list');
+
+  if ($('#btnResQ')) {
+    $('#btnResQ').onclick = () => {
+      activeQuiz = { ...S.savedQuiz };
+      if (activeQuiz.useTimer) { startQuizTimer(); if (activeQuiz.done) return; }
+      render();
+    };
+    $('#btnDropQ').onclick = () => { S.savedQuiz = null; saveState(true); render(); };
+  }
+  if ($('#btnResG')) {
+    $('#btnResG').onclick = () => {
+      const cards = S.savedGroup.cardIds.map(id => S.cards.find(c => c.id === id)).filter(Boolean);
+      if (!cards.length) { S.savedGroup = null; saveState(true); render(); return; }
+      activeGroup = { gIdx: S.savedGroup.gIdx, cards, idx: Math.min(S.savedGroup.idx, cards.length - 1), mode: S.savedGroup.mode || 'card', checkQ: S.savedGroup.checkQ || null, sec: 0 };
+      startStudyTimer();
+      render();
+    };
+    $('#btnDropG').onclick = () => { S.savedGroup = null; saveState(true); render(); };
+  }
+}
+
+/* ==================== VIEW 4: ISOLATED 5 REVISION GROUPS ==================== */
+function viewRevGroups() {
+  const doneCount = Object.keys(S.groupDone).length;
+  $('#app').innerHTML = `
+  <div class="anim-in">
+    <div class="view-head">
+      <div class="flex" style="font-size:20px;font-weight:900">${IC.layers('sm')} <span>المراجعة</span></div>
+      <div class="flex">
+        <button class="btn sm soft" id="goShelves">${IC.grid('sm')} <span>التصنيفات</span></button>
+        
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="between">
+        <div><h2>المجموعات الـ 5</h2><p class="mut">كل مجموعة تغطي 20% من المنهج مع سؤال تثبيت سريع كل 4 كروت.</p></div>
+        <span class="badge grn">${IC.checkCircle('sm')} <span>أنجزت ${doneCount}/5</span></span>
+      </div>
+    </div>
+
+    ${[0,1,2,3,4].map(gIdx => {
+      const gCards = getSliceOf5(S.cards, gIdx), isDone = !!S.groupDone[gIdx];
+      return `
+      <div class="group-card ${isDone?'done':''}">
+        <div>
+          <div class="flex"><b>المجموعة ${gIdx + 1}</b> ${isDone ? `<span class="badge grn">${IC.check('sm')} <span>مكتملة</span></span>` : ''}</div>
+          <div class="mut">${gCards.length} نقطة${gCards.length ? ` · شرائح S${gCards[0].slide}–S${gCards[gCards.length-1].slide}` : ''}</div>
+        </div>
+        <button class="btn sm ${isDone?'sec':''}" data-open-g="${gIdx}" ${!gCards.length?'disabled':''}><span>${isDone ? 'مراجعة' : 'ابدأ الآن'}</span> ${IC.arrowL('sm')}</button>
+      </div>`;
+    }).join('')}
+
+    ${S.wrongIds.length ? `<div class="card" style="border-color:var(--red-b)"><div class="between"><b class="flex" style="color:var(--red)">${IC.alert('sm')} <span>نقاط أخطأت فيها (${S.wrongIds.length})</span></b><button class="btn sm red" id="openWrong">راجع أخطائي</button></div></div>` : ''}
+    ${S.flaggedIds.length ? `<div class="card"><div class="between"><b class="flex">${IC.star('sm')} <span>كروت معلّمة (${S.flaggedIds.length})</span></b><button class="btn sm soft" id="openFlagged">مراجعة الآن</button></div></div>` : ''}
+  </div>`;
+
+  $('#goShelves').onclick = () => goView('rev_shelves');
+  
+
+  document.querySelectorAll('[data-open-g]').forEach(b => b.onclick = () => {
+    const gIdx = +b.dataset.openG;
+    activeGroup = { gIdx, cards: getSliceOf5(S.cards, gIdx), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    saveState(true); render();
+  });
+  const ow = $('#openWrong');
+  if (ow) ow.onclick = () => {
+    activeGroup = { gIdx: -2, cards: S.cards.filter(c => S.wrongIds.includes(c.id)), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    saveState(true); render();
+  };
+  const of = $('#openFlagged');
+  if (of) of.onclick = () => {
+    activeGroup = { gIdx: -1, cards: S.cards.filter(c => S.flaggedIds.includes(c.id)), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    saveState(true); render();
+  };
+}
+
+/* ==================== VIEW 5: ISOLATED CATEGORY SHELVES ==================== */
+function renderColorCard(c) {
+  return `
+  <div class="ccard t-${c.cat} anim-in">
+    <div class="between">
+      <div class="flex" style="gap:6px">
+        <span class="badge ${c.cat}">${esc(c.type)}</span>
+        ${c.topic ? `<span class="badge">${esc(c.topic)}</span>` : ''}
+      </div>
+      ${c.hi ? '<span class="badge hi">مهم</span>' : ''}
+    </div>
+    <div class="k-term">${esc(c.title)}</div>
+    ${c.compObj ? `
+      <table class="tbl"><thead><tr><th>المقارنة</th><th class="en">${esc(c.compObj.colA)}</th><th class="en">${esc(c.compObj.colB)}</th></tr></thead>
+      <tbody>${(c.compObj.rows||[]).map(r=>`<tr><td><b>${esc(r.f)}</b></td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>
+      ${c.compObj.tip ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.compObj.tip)}</div></div>` : ''}
+    ` : (c.items ? `
+      <div class="en-block"><ul style="margin:0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:3px 0">${esc(x)}</li>`).join('')}</ul></div>
+      <div class="ar-explain">${fmtAr(c.ar)}</div>
+      ${c.key ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.key)}</div></div>` : ''}
+    ` : `
+      <div class="en-block">${esc(c.en)}</div>
+      <div class="ar-explain">${fmtAr(c.ar)}</div>
+      ${c.key ? `<div class="key-line">${IC.bulb('sm')} <div>${fmtAr(c.key)}</div></div>` : ''}
+    `)}
+    <div class="card-foot">
+      <span class="flex" style="gap:5px">${IC.bookmark('sm')} <span dir="ltr">${esc(c.lecName)} · S${c.slide}</span></span>
+      <button class="sb-del" data-del-card="${c.id}" title="حذف الكارت">${IC.trash('sm')}</button>
+    </div>
+  </div>`;
+}
+
+function viewRevShelves() {
+  const pills = [
+    ['defs', `التعريفات (${S.kb.defs.length})`],
+    ['comps', `المقارنات (${S.kb.comps.length})`],
+    ['causes', `الأسباب (${S.kb.causes.length})`],
+    ['funcs', `الوظائف (${S.kb.funcs.length})`],
+    ['lists', `القوائم (${S.kb.lists.length})`]
+  ];
+  $('#app').innerHTML = `
+  <div class="anim-in">
+    <div class="view-head">
+      <div class="flex" style="font-size:20px;font-weight:900">${IC.grid('sm')} <span>التصنيفات</span></div>
+      
+    </div>
+    <div class="shelves">${pills.map(([k,l])=>`<button class="shelf ${S.shelf===k?'on':''}" data-sh="${k}">${l}</button>`).join('')}</div>
+    <div class="search-wrap"><span class="s-ic">${IC.search('sm')}</span><input id="shelfSearch" type="search" placeholder="ابحث عن أي مصطلح..." value="${esc(shelfSearchQ)}"></div>
+    <div id="shelfCards"></div>
+  </div>`;
+
+  
+  const paint = () => {
+    const map = { defs:'def', comps:'comp', causes:'cause', funcs:'func', lists:'list' };
+    const q = shelfSearchQ.trim().toLowerCase();
+    const list = S.cards.filter(c => c.cat === map[S.shelf] && (!q || (c.title||'').toLowerCase().includes(q) || (c.ar||'').toLowerCase().includes(q) || (c.en||'').toLowerCase().includes(q)));
+    $('#shelfCards').innerHTML = list.length ? list.map(renderColorCard).join('') : '<div class="card mut" style="text-align:center">لا توجد نتائج.</div>';
+  };
+  paint();
+  $('#shelfSearch').oninput = e => { shelfSearchQ = e.target.value; paint(); };
+  document.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => { S.shelf = b.dataset.sh; saveState(); viewRevShelves(); });
+}
+
+/* ==================== FULLSCREEN REVISION DECK ==================== */
+function prefetchQuickCheck(g, nextIdx) {
+  const key = `${g.gIdx}_${nextIdx}`;
+  if (prefetchedChecks[key] && prefetchedChecks[key].ok !== false) return;
+  const last4 = g.cards.slice(Math.max(0, nextIdx - 4), nextIdx);
+  if (!last4.length) return;
+  const entry = { ok: null, promise: null };
+  entry.promise = callAI(PROMPT_GEN_QS(last4, 1, 'mcq', false), true, 750)
+    .then(res => {
+      const cq = res?.qs?.[0];
+      const valid = cq && cq.q && (cq.k === 'tf' ? typeof cq.a === 'boolean' : Array.isArray(cq.o) && cq.o.length >= 2 && Number.isInteger(cq.a));
+      entry.ok = !!valid;
+      return valid ? shuffleQuestion(cq) : null;
+    })
+    .catch(() => { entry.ok = false; return null; });
+  prefetchedChecks[key] = entry;
+}
+
+function startStudyTimer() {
+  if (studyTimerId) clearInterval(studyTimerId);
+  studyTimerId = setInterval(() => {
+    if (!activeGroup) { clearInterval(studyTimerId); studyTimerId = null; return; }
+    activeGroup.sec = (activeGroup.sec || 0) + 1;
+    const el = $('#studyTimerEl');
+    if (el) el.innerHTML = `${IC.clock('sm')} <span>${fmtSec(activeGroup.sec)}</span>`;
+  }, 1000);
+}
+function exitGroupToList() {
+  if (studyTimerId) { clearInterval(studyTimerId); studyTimerId = null; }
+  saveState(true); activeGroup = null; document.body.classList.remove('fs-mode'); render();
+}
+
+function renderActiveGroup() {
+  document.body.classList.add('fs-mode');
+  const g = activeGroup;
+  if (!g.cards.length) { activeGroup = null; S.savedGroup = null; saveState(true); document.body.classList.remove('fs-mode'); render(); return; }
+
+  const upcomingCheckIdx = Math.ceil((g.idx + 1) / 4) * 4;
+  if (upcomingCheckIdx < g.cards.length && (upcomingCheckIdx - (g.idx + 1)) <= 1) {
+    prefetchQuickCheck(g, upcomingCheckIdx);
+  }
+
+  if (g.idx >= g.cards.length) {
+    if (g.gIdx >= 0) S.groupDone[g.gIdx] = true;
+    activeGroup = null; S.savedGroup = null; saveState(true);
+    document.body.classList.remove('fs-mode');
+    $('#app').innerHTML = `
+    <div class="card anim-in" style="text-align:center">
+      <div class="dz-ic" style="background:var(--grn)">${IC.checkCircle('lg')}</div>
+      <h1>أنهيت ${g.gIdx >= 0 ? `المجموعة ${g.gIdx + 1}` : 'المراجعة'} بنجاح!</h1>
+      <p class="mut">تمت مراجعة ${g.cards.length} نقطة.</p>
+      <button class="btn" id="gBack" style="margin-top:14px">${IC.arrowR('sm')} <span>العودة للمجموعات</span></button>
+    </div>`;
+    $('#gBack').onclick = () => render();
+    return;
+  }
+
+  if (g.mode === 'check') {
+    const q = g.checkQ, opts = q.k === 'tf' ? ['True', 'False'] : stripUniformPrefix(q.o), ltrs = ['A','B','C','D'];
+    $('#app').innerHTML = `
+    <div class="fs-bar">
+      <button class="btn sm sec" id="gExit">${IC.arrowR('sm')} <span>رجوع</span></button>
+      <span class="badge comp">${IC.bolt('sm')} <span>سؤال تثبيت سريع</span></span>
+    </div>
+    <div class="ccard t-comp anim-in">
+      <div class="q-text">${esc(q.q)}</div>
+      ${opts.map((o, idx) => `<button class="opt" data-cki="${idx}"><span class="opt-ltr">${q.k==='tf'?(idx===0?'T':'F'):ltrs[idx]}</span><span>${esc(o)}</span></button>`).join('')}
+      <div id="ckFb"></div>
+    </div>`;
+    $('#gExit').onclick = exitGroupToList;
+    document.querySelectorAll('[data-cki]').forEach(b => b.onclick = () => {
+      const pick = +b.dataset.cki, right = q.k === 'tf' ? (q.a ? 0 : 1) : q.a, ok = pick === right;
+      if (!ok && q.cardId && !S.wrongIds.includes(q.cardId)) S.wrongIds.push(q.cardId);
+      document.querySelectorAll('[data-cki]').forEach((btn, j) => {
+        btn.disabled = true;
+        if (j === right) btn.classList.add('ok'); else if (j === pick) btn.classList.add('no');
+      });
+      $('#ckFb').innerHTML = `<div class="fb ${ok?'ok':'no'}"><b>${ok?'إجابة صحيحة!':'إجابة غير صحيحة:'}</b><p>${fmtAr(q.why)}</p></div>
+      <button class="btn" id="ckCont"><span>متابعة الكروت</span> ${IC.arrowL('sm')}</button>`;
+      $('#ckCont').onclick = () => { g.mode = 'card'; g.checkQ = null; saveState(); renderActiveGroup(); };
+    });
+    return;
+  }
+
+  const c = g.cards[g.idx], isFlagged = S.flaggedIds.includes(c.id);
+  const titleLabel = g.gIdx >= 0 ? `المجموعة ${g.gIdx + 1}` : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة');
+  $('#app').innerHTML = `
+  <div class="fs-shell">
+    <div class="fs-bar">
+      <button class="btn sm sec" id="gExit">${IC.arrowR('sm')} <span>خروج</span></button>
+      <div class="flex">
+        <span class="mut"><b>${titleLabel}</b> · ${g.idx + 1} / ${g.cards.length}</span>
+        <span class="timer" id="studyTimerEl">${IC.clock('sm')} <span>${fmtSec(g.sec || 0)}</span></span>
+      </div>
+      <button class="btn sm ${isFlagged?'soft':'sec'}" id="btnFlag">${IC.star('sm')} <span>${isFlagged ? 'معلّمة' : 'حفظ'}</span></button>
+    </div>
+    <div class="bar"><i style="width:${((g.idx+1)/g.cards.length)*100}%"></i></div>
+    <div class="fs-body">${renderColorCard(c)}</div>
+    <div class="fs-foot">
+      <button class="btn sm sec" id="gPrev" ${g.idx===0?'disabled':''}>${IC.arrowR('sm')} <span>السابق</span></button>
+      <button class="btn sm" id="gNext">${(g.idx + 1) % 4 === 0 && g.idx + 1 < g.cards.length ? `<span>سؤال تثبيت سريع</span> ${IC.bolt('sm')}` : `<span>التالي</span> ${IC.arrowL('sm')}`}</button>
+    </div>
+  </div>`;
+
+  $('#gExit').onclick = exitGroupToList;
+  $('#btnFlag').onclick = () => {
+    if (isFlagged) S.flaggedIds = S.flaggedIds.filter(id => id !== c.id); else S.flaggedIds.push(c.id);
+    saveState(); renderActiveGroup();
+  };
+  $('#gPrev').onclick = () => { if (g.idx > 0) { g.idx--; saveState(); renderActiveGroup(); } };
+  $('#gNext').onclick = async () => {
+    const nextIdx = g.idx + 1;
+    if (nextIdx % 4 === 0 && nextIdx < g.cards.length) {
+      $('#gNext').disabled = true;
+      const key = `${g.gIdx}_${nextIdx}`;
+      if (!prefetchedChecks[key] || prefetchedChecks[key].ok === false) prefetchQuickCheck(g, nextIdx);
+      const cq = await prefetchedChecks[key].promise;
+      if (cq) { g.idx = nextIdx; g.mode = 'check'; g.checkQ = cq; saveState(); renderActiveGroup(); return; }
+    }
+    g.idx = nextIdx; saveState(); renderActiveGroup();
+  };
+}
