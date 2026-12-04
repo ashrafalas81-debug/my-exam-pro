@@ -245,7 +245,7 @@ async function renderPageJpeg(page) {
 
 async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, isPastExam, onProg) {
   let budget = MAX_SLIDES_TOTAL;
-  const lectures = [], kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
+  const lectures = [], rawSlides = {}, kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
   const sources = [...sourceBasket];
   if (pastedText && pastedText.trim().length >= 30) {
     const pSlides = splitPlainText(pastedText.trim());
@@ -319,6 +319,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     }
 
     const valid = slides.filter(s => s.t.length >= 20).map(s => ({ n: s.n, t: s.t.slice(0, 2600) }));
+    valid.forEach(s => { rawSlides[`${lecId}_${s.n}`] = s.t; });
     if (!valid.length) throw new Error(`لم نجد نصاً مقروءاً في "${lecName}".`);
 
     const cacheKey = `eng_v32_${isPastExam ? 'ex_' : ''}${hash}_${fromP}_${toP}`;
@@ -400,7 +401,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   }
   onProg(100, 'خطة المذاكرة جاهزة!');
   const title = sources.length === 1 ? sources[0].name : `${sources[0].name} (+${sources.length - 1})`;
-  return { title, lectures, kb, cards: buildUnifiedCards(kb) };
+  return { title, lectures, rawSlides, kb, cards: buildUnifiedCards(kb) };
 }
 
 /* ==================== PDF EXPORT ==================== */
