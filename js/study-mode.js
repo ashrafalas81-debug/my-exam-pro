@@ -2,7 +2,7 @@
 /* ==================== VIEW 1: UPLOAD (CLEAN, NO DEMO CLUTTER) ==================== */
 function viewUpload() {
   $('#app').innerHTML = `
-  <div class="card anim-in">
+  <div id="uploadCard" class="card anim-in">
     <div style="margin-bottom:16px">
       <h1>ارفع مذكرتك أو امتحاناتك</h1>
       <p class="mut">أضف ملفات PDF أو PowerPoint أو صور المحاضرات لتجهيز خطة المراجعة والاختبارات.</p>
@@ -29,11 +29,20 @@ function viewUpload() {
     </details>
 
     <button class="btn" id="btnRun" style="margin-top:16px">${IC.bolt('sm')} <span>ابدأ المذاكرة الآن</span></button>
+  </div>
 
-    <div id="pBox" class="prog hide">
-      <div class="prog-row"><span id="pMsg" class="prog-msg">جاري التحضير...</span><b id="pPct" class="en" style="color:var(--pri)">0%</b></div>
-      <div class="bar"><i id="pBar" style="width:0%"></i></div>
+  <div id="procCard" class="card proc-screen anim-in hide">
+    <div class="proc-icon">${IC.bolt('lg')}</div>
+    <div class="proc-pct" id="pPct">0%</div>
+    <div class="proc-bar-wrap"><i id="pBar" style="width:0%"></i></div>
+    <div class="proc-msg" id="pMsg">جاري قراءة المحاضرة وتجهيز خطة المذاكرة...</div>
+    <div class="proc-steps" id="procSteps">
+      <div class="proc-step active" data-pstep="1"><i>1</i><span>قراءة الملف</span></div>
+      <div class="proc-step" data-pstep="2"><i>2</i><span>تحليل الشرائح</span></div>
+      <div class="proc-step" data-pstep="3"><i>3</i><span>صور ومقارنات</span></div>
+      <div class="proc-step" data-pstep="4"><i>4</i><span>جاهز للبدء</span></div>
     </div>
+    <div class="proc-timer-pill" id="procTimerPill">${IC.clock('sm')} <span id="procElapsed">00:00</span></div>
   </div>`;
 
   function renderBasket() {
@@ -47,23 +56,19 @@ function viewUpload() {
       return `
       <div class="src-item">
         <div class="src-item-top">
-          <div class="src-name">${s.kind==='images'?IC.image('sm'):IC.file('sm')} <span class="nm">${esc(s.name)}</span> <span class="badge">${s.total}</span></div>
-          <button class="ibtn icon-only" data-rm-src="${s.id}" style="width:30px;height:30px">${IC.x('sm')}</button>
+          <div class="src-name">${s.kind==='images'?IC.image('sm'):IC.file('sm')} <span class="nm">${esc(s.name)}</span> <span class="badge">${s.total} صفحة</span></div>
+          <button class="ibtn icon-only" data-rm-src="${s.id}" style="width:32px;height:32px">${IC.x('sm')}</button>
         </div>
-        <div class="src-range">
-          <span>من:</span>
-          <div class="stepper">
-            <button type="button" data-step="${s.id}:from:-1">-</button>
-            <input type="number" min="1" max="${s.total}" value="${s.from}" data-src-from="${s.id}">
-            <button type="button" data-step="${s.id}:from:1">+</button>
+        <div class="src-range-clean">
+          <div class="rng-field">
+            <span>من</span>
+            <input type="number" min="1" max="${s.total}" value="${s.from}" data-src-from="${s.id}" inputmode="numeric">
           </div>
-          <span>إلى:</span>
-          <div class="stepper">
-            <button type="button" data-step="${s.id}:to:-1">-</button>
-            <input type="number" min="1" max="${s.total}" value="${s.to}" data-src-to="${s.id}">
-            <button type="button" data-step="${s.id}:to:1">+</button>
+          <div class="rng-field">
+            <span>إلى</span>
+            <input type="number" min="1" max="${s.total}" value="${s.to}" data-src-to="${s.id}" inputmode="numeric">
           </div>
-          <span class="mut" style="margin-inline-start:auto">المختار: <b>${cnt}</b></span>
+          <div class="rng-pill">${cnt} ص</div>
         </div>
       </div>`;
     }).join('');
@@ -72,25 +77,13 @@ function viewUpload() {
     const pct = Math.min(100, Math.round((totalSelected / MAX_SLIDES_TOTAL) * 100));
     bWrap.innerHTML = `
       <div class="budget-box ${over ? 'over' : ''}">
-        <div class="between"><b>${over ? 'قلّل عدد الصفحات' : 'إجمالي الصفحات المختارة'}</b><b class="en">${totalSelected} / ${MAX_SLIDES_TOTAL}</b></div>
-        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="between" style="font-size:13px"><b>${over ? 'تجاوزت الحد الأقصى — قلّل الصفحات' : 'إجمالي الصفحات المختارة'}</b><b class="en">${totalSelected} / ${MAX_SLIDES_TOTAL}</b></div>
+        <div class="bar" style="margin-bottom:0"><i style="width:${pct}%"></i></div>
       </div>`;
     $('#btnRun').disabled = over;
 
     listEl.querySelectorAll('[data-rm-src]').forEach(b => b.onclick = () => {
       pendingSources = pendingSources.filter(x => x.id !== b.dataset.rmSrc); renderBasket();
-    });
-    listEl.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
-      const [id, field, delta] = b.dataset.step.split(':');
-      const s = pendingSources.find(x => x.id === id);
-      if (!s) return;
-      if (field === 'from') {
-        s.from = Math.max(1, Math.min(s.total, s.from + (+delta)));
-        if (s.to < s.from) s.to = s.from;
-      } else {
-        s.to = Math.max(s.from, Math.min(s.total, s.to + (+delta)));
-      }
-      renderBasket();
     });
     listEl.querySelectorAll('[data-src-from]').forEach(inp => inp.onchange = () => {
       const s = pendingSources.find(x => x.id === inp.dataset.srcFrom);
@@ -121,21 +114,44 @@ function viewUpload() {
     const pastedVal = ($('#pasteTxt')?.value || '').trim();
     if (!pendingSources.length && pastedVal.length < 30) { showToast('أضف ملفاً أو صوراً أولاً', 'err'); return; }
     isEngineeringBusy = true;
-    $('#btnRun').disabled = true; $('#pBox').classList.remove('hide');
-    const onProg = (pct, msg) => { $('#pMsg').textContent = msg; $('#pPct').textContent = `${pct}%`; $('#pBar').style.width = pct + '%'; };
+    $('#uploadCard').classList.add('hide');
+    $('#procCard').classList.remove('hide');
+    window.scrollTo(0, 0);
+
+    let procSec = 0;
+    const procTid = setInterval(() => {
+      procSec++;
+      const el = $('#procElapsed');
+      if (el) el.textContent = fmtSec(procSec);
+    }, 1000);
+    const onProg = (pct, msg) => {
+      $('#pMsg').textContent = msg;
+      $('#pPct').textContent = `${pct}%`;
+      $('#pBar').style.width = pct + '%';
+      const curStep = pct >= 99 ? 4 : (pct >= 88 ? 3 : (pct >= 36 ? 2 : 1));
+      document.querySelectorAll('[data-pstep]').forEach(st => {
+        const n = +st.dataset.pstep;
+        st.classList.toggle('done', n < curStep || pct >= 100);
+        st.classList.toggle('active', n === curStep && pct < 100);
+      });
+    };
     try {
-      const res = await runEngineering(pendingSources, pastedVal, $('#chkOcr')?.checked, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg);
-      S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.kb = res.kb; S.cards = res.cards;
-      S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.masterExams = {}; S.coveredIds = [];
+      const studyPref = { pace: 'normal', status: 'fresh', focusLec: 'all' };
+      S.studyPref = studyPref;
+      const res = await runEngineering(pendingSources, pastedVal, $('#chkOcr')?.checked, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg, studyPref);
+      S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.slideImgs = res.slideImgs || {}; S.kb = res.kb; S.cards = res.cards;
+      S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.examHistory = []; S.coveredIds = [];
       S.savedGroup = null; S.savedQuiz = null; S.view = 'hub';
       pendingSources = []; activeGroup = null; activeQuiz = null; prefetchedChecks = {};
-      addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], masterExams: {}, coveredIds: [] });
+      addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, slideImgs: S.slideImgs, studyPref: S.studyPref, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], examHistory: [], coveredIds: [] });
       setTimeout(render, 350);
     } catch (e) {
-      onProg(0, e.message); showToast(e.message, 'err');
+      $('#procCard').classList.add('hide');
+      $('#uploadCard').classList.remove('hide');
+      showToast(e.message, 'err');
     } finally {
+      clearInterval(procTid);
       isEngineeringBusy = false;
-      $('#btnRun').disabled = false;
     }
   };
 }
@@ -158,13 +174,27 @@ function viewHub() {
     <div class="view-head">
       <div>
         <h1>مساحة المذاكرة</h1>
-        <div class="mut">${S.lectures.length} مصادر · ${S.cards.length} نقطة مستخرجة</div>
+        <div class="mut">${S.lectures.length} مصادر مرفوعة · جاهز للمذاكرة والاختبار</div>
       </div>
       <div class="flex">
         <button class="btn sm soft" id="btnExportPdf">${IC.pdf('sm')} <span>ملزمة PDF</span></button>
         <button class="btn sm sec" id="btnNewLec">${IC.plus('sm')} <span>رفع جديد</span></button>
       </div>
     </div>
+
+    ${(() => {
+      const gCnt = getGroupCount(S.cards.length);
+      const doneG = Object.keys(S.groupDone).filter(k => +k < gCnt).length;
+      const donePct = gCnt ? Math.round((doneG / gCnt) * 100) : 0;
+      const visCnt = S.cards.filter(c => S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]).length;
+      return `
+      <div class="hub-stats">
+        <div class="hub-stat accent"><small>إجمالي النقاط</small><b>${S.cards.length}</b></div>
+        <div class="hub-stat"><small>إنجاز المذاكرة</small><b>${donePct}%</b></div>
+        <div class="hub-stat"><small>صور Spotter</small><b>${visCnt}</b></div>
+        <div class="hub-stat ${S.wrongIds.length ? 'warn' : ''}"><small>نقاط للمراجعة</small><b>${S.wrongIds.length}</b></div>
+      </div>`;
+    })()}
 
     <div class="mode-grid">
       <button class="mode-tile" id="goStudy">
@@ -185,7 +215,7 @@ function viewHub() {
         <div class="mode-ic">${IC.trophy('xl')}</div>
         <b>الامتحان الحقيقي</b>
         <small>اختبار تقييمي جاد بتايمر عد تنازلي بدون تلميحات</small>
-        <span class="mode-tag">${getGroupCount(S.cards.length)} امتحانات شاملة</span>
+        <span class="mode-tag">مستوى صعوبة · Spotter · تقرير ضعف</span>
       </button>
     </div>
   </div>`;
@@ -307,11 +337,21 @@ function renderColorCard(c) {
         <tbody>${(c.compObj.rows||[]).map(r=>`<tr><td><b>${esc(r.f)}</b></td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>
         ${c.compObj.tip ? `<div class="key-line" style="margin-top:14px">${IC.bulb('sm')} <div>${fmtAr(c.compObj.tip)}</div></div>` : ''}
       ` : `
+        ${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]?.full) ? `<div class="slide-img-wrap"><img src="${S.slideImgs[`${c.lec}_${c.slide}`].full}" alt="Slide ${c.slide}" loading="lazy"></div>` : ''}
         <div class="en-block">
           ${c.en ? `<div>${esc(c.en)}</div>` : ''}
+          ${c.steps ? `<ol style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:20px">${c.steps.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ol>` : ''}
           ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
         </div>
         <div class="ar-explain">${fmtAr(c.ar)}</div>
+        ${(c.example || c.exampleAr) ? `
+          <div class="key-line" style="margin-top:8px">
+            ${IC.bulb('sm')}
+            <div>
+              ${c.example ? `<div class="en" style="margin-bottom:4px;font-weight:700">${esc(c.example)}</div>` : ''}
+              ${c.exampleAr ? `<div>${fmtAr(c.exampleAr)}</div>` : ''}
+            </div>
+          </div>` : ''}
       `}
     </div>
     <div class="card-foot">
@@ -458,6 +498,7 @@ function renderActiveGroup() {
       <button class="btn sm sec" id="gPrev" ${g.idx===0?'disabled':''}>${IC.arrowR('sm')} <span>السابق</span></button>
       <button class="btn sm" id="gNext">${(g.idx + 1) % 4 === 0 && g.idx + 1 < g.cards.length ? `<span>سؤال تثبيت سريع</span> ${IC.bolt('sm')}` : `<span>التالي</span> ${IC.arrowL('sm')}`}</button>
     </div>
+    <div class="kbd-hint">اختصارات: الأسهم للتنقل · F للحفظ · اضغط على أي صورة للتكبير</div>
   </div>`;
 
   $('#gExit').onclick = exitGroupToList;

@@ -150,10 +150,27 @@ function render() {
   window.scrollTo(0, 0);
 }
 
-/* ==================== BOOT & GLOBAL EVENTS ==================== */
+/* ==================== BOOT, PWA & GLOBAL INTERACTIONS ==================== */
+function openImageLightbox(src) {
+  if (!src) return;
+  let lb = $('#imgLightbox');
+  if (lb) lb.remove();
+  lb = document.createElement('div');
+  lb.id = 'imgLightbox';
+  lb.className = 'img-lightbox';
+  lb.innerHTML = `<button class="img-lightbox-close" id="btnCloseLb">${IC.x('sm')} <span>إغلاق</span></button><img src="${src}" alt="Zoomed Slide">`;
+  document.body.appendChild(lb);
+  lb.onclick = e => { if (e.target === lb || e.target.closest('#btnCloseLb')) lb.remove(); };
+}
+
+// Single consolidated global click listener
 document.addEventListener('click', e => {
+  const img = e.target.closest('.slide-img-wrap img, .spotter-img-wrap img');
+  if (img && img.src) { openImageLightbox(img.src); return; }
+
   const askBtn = e.target.closest('[data-ask-card]');
   if (askBtn) { openTutorForCard(askBtn.dataset.askCard); return; }
+
   const delBtn = e.target.closest('[data-del-card]');
   if (!delBtn) return;
   const id = delBtn.dataset.delCard;
@@ -161,20 +178,82 @@ document.addEventListener('click', e => {
   S.cards = S.cards.filter(c => c.id !== id);
   S.flaggedIds = S.flaggedIds.filter(x => x !== id);
   S.wrongIds = S.wrongIds.filter(x => x !== id);
-  for (const k of ['defs', 'comps', 'causes', 'funcs', 'lists']) if (Array.isArray(S.kb[k])) S.kb[k] = S.kb[k].filter(x => x.id !== id);
+  for (const k of ['defs', 'comps', 'causes', 'funcs', 'lists']) {
+    if (Array.isArray(S.kb[k])) S.kb[k] = S.kb[k].filter(x => x.id !== id);
+  }
   if (activeGroup) {
     activeGroup.cards = activeGroup.cards.filter(c => c.id !== id);
-    if (!activeGroup.cards.length) { activeGroup = null; S.savedGroup = null; saveState(true); document.body.classList.remove('fs-mode'); render(); return; }
+    if (!activeGroup.cards.length) {
+      activeGroup = null; S.savedGroup = null; saveState(true);
+      document.body.classList.remove('fs-mode'); render(); return;
+    }
     if (activeGroup.idx >= activeGroup.cards.length) activeGroup.idx = activeGroup.cards.length - 1;
     saveState(true); renderActiveGroup();
-  } else { saveState(true); render(); }
+  } else {
+    saveState(true); render();
+  }
 });
 
+// Single consolidated global keyboard shortcut listener
 document.addEventListener('keydown', e => {
-  if (!activeQuiz || activeQuiz.done || ['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return;
-  if (['1','2','3','4'].includes(e.key)) { const b = document.querySelector(`[data-qi="${+e.key - 1}"]`); if (b && !b.disabled) b.click(); }
-  else if (e.key === 'Enter') { const nx = $('#qNext') || $('#qSub'); if (nx && !nx.disabled) nx.click(); }
+  if (e.key === 'Escape') {
+    if ($('#imgLightbox')) { $('#imgLightbox').remove(); return; }
+    if (activeTutorCard) { closeTutorOverlay(); return; }
+    if (activeQuiz && activeQuiz.showInfo) { activeQuiz.showInfo = false; renderActiveQuiz(); return; }
+    if (activeQuiz && activeQuiz.showSubmitConfirm) { activeQuiz.showSubmitConfirm = false; renderActiveQuiz(); return; }
+    $('#settingsModal')?.classList.add('hide');
+    $('#exitModal')?.classList.add('hide');
+    return;
+  }
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+
+  if (activeGroup && activeGroup.mode === 'card') {
+    if (e.key === 'ArrowLeft') { const nx = $('#gNext'); if (nx && !nx.disabled) nx.click(); }
+    else if (e.key === 'ArrowRight') { const pv = $('#gPrev'); if (pv && !pv.disabled) pv.click(); }
+    else if (e.key.toLowerCase() === 'f') { $('#btnFlag')?.click(); }
+  } else if (activeQuiz && !activeQuiz.done) {
+    if (['1', '2', '3', '4'].includes(e.key)) {
+      const b = document.querySelector(`[data-qi="${+e.key - 1}"]`);
+      if (b && !b.disabled) b.click();
+    } else if (e.key === 'Enter' || e.key === 'ArrowLeft') {
+      const nx = $('#qNext') || $('#qSub');
+      if (nx && !nx.disabled) nx.click();
+    } else if (e.key === 'ArrowRight') {
+      const pv = $('#qPrev');
+      if (pv && !pv.disabled) pv.click();
+    } else if (e.key.toLowerCase() === 'f') {
+      $('#btnFlagQ')?.click();
+    }
+  }
 });
+
+// Touch Swipe Gestures for Study Cards & Quiz Questions (Mobile & iPad)
+let swipeX0 = 0, swipeY0 = 0, swipeActive = false;
+document.addEventListener('touchstart', e => {
+  if (!activeGroup && (!activeQuiz || activeQuiz.done)) return;
+  if (e.target.closest('.q-nav, .tbl, .shelves, .tutor-overlay, .ref-sheet-bg, .modal-bg, .img-lightbox')) return;
+  if (e.touches.length !== 1) return;
+  swipeX0 = e.touches[0].clientX;
+  swipeY0 = e.touches[0].clientY;
+  swipeActive = true;
+}, { passive: true });
+
+document.addEventListener('touchend', e => {
+  if (!swipeActive) return;
+  swipeActive = false;
+  if (!e.changedTouches.length) return;
+  const dx = e.changedTouches[0].clientX - swipeX0;
+  const dy = e.changedTouches[0].clientY - swipeY0;
+  if (Math.abs(dx) < 62 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
+
+  if (activeGroup && activeGroup.mode === 'card') {
+    const btn = dx > 0 ? $('#gNext') : $('#gPrev');
+    if (btn && !btn.disabled) btn.click();
+  } else if (activeQuiz && !activeQuiz.done && !activeQuiz.showInfo && !activeQuiz.showSubmitConfirm) {
+    const btn = dx > 0 ? $('#qNext') : $('#qPrev');
+    if (btn && !btn.disabled) btn.click();
+  }
+}, { passive: true });
 
 $('#brandBtn').onclick = () => {
   if (isEngineeringBusy) {
@@ -190,12 +269,18 @@ $('#brandBtn').onclick = () => {
   goView('upload');
 };
 
+// PWA Service Worker registration (activates Install App on GitHub Pages / HTTPS)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
 (async () => {
   const sc = await DB.get('cfg_v31_dual'); if (sc && (sc.orKey || sc.gemKey)) cfg = { ...DEFAULT_CFG, ...sc };
   const au = await DB.get('admin_usage_v25'); if (au) adminUsage = { ...adminUsage, ...au };
   const ws = await DB.get('workspaces_v25'); if (Array.isArray(ws)) workspaces = ws;
   const cws = await DB.get('current_ws_v25'); if (cws) currentWsId = cws;
   const ss = await DB.get('state_v25'); if (ss && Array.isArray(ss.cards)) S = { ...S, ...ss };
+  if (!Array.isArray(S.examHistory)) S.examHistory = [];
   S.view = 'upload';
   render();
 })();

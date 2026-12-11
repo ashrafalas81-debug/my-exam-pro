@@ -234,16 +234,15 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
 
 
 /* ==================== SMART TUTOR MULTI-TURN CHAT ENGINE ==================== */
-const TUTOR_SYSTEM_PROMPT = `You are a brilliant, friendly Egyptian medical & physiotherapy tutor (matching ChatGPT's exact warmth, clarity, and intelligence).
-A student is currently studying a specific slide/card and clicked "Ask / Simplify" to talk to you.
+const TUTOR_SYSTEM_PROMPT = `You are a sharp, friendly Egyptian medical & physiotherapy tutor (like ChatGPT when asked directly — clear, helpful, zero fluff).
+A student is looking at a card/slide and wants quick, real understanding.
 
-STYLE & BALANCE RULES (CRITICAL):
-1. NEITHER rambly NOR overly brief: Give a clear, complete, well-paced explanation (typically 3 to 6 short lines or clean bullet points) that actually makes the student say "آه فهمت!".
-2. Speak in natural, smooth Egyptian Arabic — friendly and respectful like a favorite professor or smart senior colleague.
-3. Keep English medical/scientific terms cleanly in English letters inside the Arabic sentences (NO awkward parentheses around every term, NO Arabic transliteration of English terms).
-4. Include 1 quick, relatable real-body or everyday example whenever it helps the concept click.
-5. Stay grounded in the provided slide & card context, and connect smoothly to broader medical understanding if the student asks a follow-up question.
-6. NEVER use markdown symbols like **, *, #, or backticks. Use simple line breaks and "• " for bullet points.`;
+STRICT STYLE RULES:
+1. NO CHATTINESS & NO FLUFF: Skip long greetings or repetitive filler. Go straight to the point in 3 to 5 crisp lines or short bullets.
+2. For math/biostats/formulas/numbers: show the formula/rule, given values/steps, and a clear worked example in plain text (no markdown backticks or asterisks).
+3. For anatomy/physiology pathways: show the clear sequence/chain step-by-step and what happens when disrupted.
+4. Speak natural Egyptian Arabic with clean English medical/math terms (no Arabic transliteration of English terms, no clutter parentheses).
+5. NEVER use **, *, #, or backticks.`;
 
 async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
   const routes = getTextRouteChain();
@@ -306,34 +305,82 @@ async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
 }
 
 /* ==================== PROMPTS ==================== */
-const PROMPT_EXTRACT_CHUNK = (slides, lecName, prevContext = '', isPastExam = false) => `Convert these ${isPastExam ? "PAST EXAM pages" : "lecture slides"} of "${lecName}" into sequential, first-time-friendly study notes in STRICT SLIDE ORDER.
-${isPastExam ? "PAST EXAM MODE: For each question, capture the core concept, exact right answer, and clear Egyptian Arabic explanation of WHY it is right." : ""}
-${prevContext ? `PREVIOUS SLIDE CONTEXT (for continuity only):\n${prevContext}\n` : ''}
-CRITICAL RULES:
-- Follow the EXACT slide order from first slide to last slide in this batch.
-- Create 1 to 2 rich, complete notes per slide (combine tightly related bullets on the same topic into ONE clear note instead of fragmenting them into 5 tiny cards, while NEVER skipping any examinable fact, number, or exception).
-- "topic": The parent heading/section name so the student always knows where this concept belongs.
-- "cat": Choose the best category: "def" (definition/concept), "cause" (cause/mechanism/pathology), "func" (function/clinical application), or "list" (classification/steps/numbers).
-- "en": The clean, accurate English statement from the slide. If it's a multi-point list/steps, put the items in "items" array as well.
-- "ar": A genuinely helpful, natural Egyptian Arabic explanation (like ChatGPT teaching a student for the first time — explain the idea smoothly, clarify tricky words, and add a quick real-life or body example when helpful).
+
+/* ==================== TECHNICAL / MATH / PATHWAY DETECTOR ==================== */
+function detectTechnicalSlide(slideObj) {
+  const txt = String(slideObj?.t || '');
+  if (!txt) return false;
+  let score = 0;
+  if (/(?:=|≈|≠|≤|≥|mean|median|mode|variance|std|standard deviation|p-?value|confidence interval|chi-?square|ANOVA|correlation|probability|odds ratio|risk ratio|sensitivity|specificity)/i.test(txt)) score += 2;
+  if (/(?:pathway|cascade|mechanism|innervat|origin|insertion|action potential|depolariz|repolariz|feedback|reflex|filtration|reabsorption|secretion|stroke volume|cardiac output)/i.test(txt)) score += 2;
+  if (/(?:\[Diagram\]:|\[Notes\]:|step\s*\d|formula|equation|sample|calculate|given|solution)/i.test(txt)) score += 1;
+  const numMatches = txt.match(/\d+(?:\.\d+)?%?/g) || [];
+  if (numMatches.length >= 3) score += 1;
+  return score >= 2;
+}
+
+const PROMPT_EXTRACT_CHUNK = (slides, lecName, prevContext = '', isPastExam = false, pace = 'normal') => `Convert these ${isPastExam ? "PAST EXAM pages" : "lecture slides"} of "${lecName}" into clear, sequential study notes in STRICT SLIDE ORDER.
+${isPastExam ? "PAST EXAM MODE: Capture the exact question concept, right answer, and clear Egyptian Arabic explanation of why it is right." : ""}
+${pace === 'crunch' ? "EXAM CRUNCH MODE (NIGHT BEFORE EXAM): Be extra sharp and focused! Merge minor details on the same idea so the student isn't overwhelmed, while keeping EVERY core fact, formula, and exam high-yield point." : "STANDARD MODE: Create 1 to 2 rich, complete notes per slide (combine tightly related sub-points on the same idea into ONE clear note instead of splitting one idea into tiny fragmented cards, without skipping any key fact)."}
+${prevContext ? `CONTEXT:
+${prevContext}
+` : ''}
+RULES:
+- Keep STRICT slide order from first to last slide in this batch.
+- TABLE PRESERVATION: If a slide contains a structured comparison or classification table, preserve ALL key rows/categories concisely so no important classification, muscle group, or numerical range is dropped.
+- Keep English medical/scientific terms cleanly in English letters inside Arabic explanations (NO awkward parentheses around every term, NO Arabic transliteration of English words).
+- NEVER output markdown symbols (*, #, backticks).
 - Return JSON ONLY:
 {
   "notes": [
     {
       "slide": 1,
-      "topic": "Parent Heading",
+      "topic": "Section / Heading",
       "cat": "def"|"cause"|"func"|"list",
       "title": "Clear English Concept Title",
-      "en": "Clean standalone English statement",
-      "items": ["Optional bullet 1", "Optional bullet 2"],
-      "ar": "شرح مصري سلس وواضح كأنك بتشرح لطالب أول مرة يفتح المادة + مثال بسيط لو محتاج",
+      "en": "Accurate English statement from the slide",
+      "items": ["Optional clean bullet"],
+      "ar": "شرح مصري واضح ومباشر يفهم طالب أول مرة الفكرة بسرعة + مثال بسيط لو محتاج",
       "hi": true|false
     }
   ]
 }
 
 SLIDES:
-${slides.map(s => `--- Slide ${s.n} ---\n${s.t}`).join('\n')}`;
+${slides.map(s => `--- Slide ${s.n} ---
+${s.t}`).join('\n')}`;
+
+const PROMPT_EXTRACT_TECH_CHUNK = (slides, lecName, prevContext = '', pace = 'normal') => `You are a technical tutor specializing in BIOSTATISTICS, FORMULAS, NUMERICAL EXAMPLES, ANATOMY (attachments/innervation/relations), and PHYSIOLOGY PATHWAYS/MECHANISMS for "${lecName}".
+${pace === 'crunch' ? "EXAM CRUNCH MODE: Highlight the exact formula/pathway, essential steps, and exam trap concisely." : "DETAILED TECHNICAL MODE: Do NOT drop formulas, symbols, numbers, steps, anatomical relationships, or physiological sequences."}
+${prevContext ? `CONTEXT:
+${prevContext}
+` : ''}
+CRITICAL TECHNICAL RULES:
+1. NEVER omit formulas, equations, numbers, units, anatomical origins/insertions/innervations, or physiological step sequences (e.g., Stimulus -> Receptor -> Afferent -> Integration -> Efferent -> Effector).
+2. If a slide/diagram contains a calculation, numerical example, or data values, extract the exact numbers and show how they connect in "steps" and "example".
+3. Keep English terms, formulas, and steps in clean English; write clear, direct Egyptian Arabic in "ar" and "exampleAr" (NO fluff, NO robotic phrasing, NO unnecessary parentheses around every word).
+4. NEVER output markdown symbols (*, #, backticks).
+5. Return JSON ONLY:
+{
+  "notes": [
+    {
+      "slide": 1,
+      "topic": "Biostats / Anatomy / Physiology Topic",
+      "cat": "tech",
+      "title": "Exact Topic / Formula / Pathway Name",
+      "en": "Core formula, rule, anatomical structure, or pathway summary",
+      "steps": ["Step 1 / Given / Input", "Step 2 / Formula or Pathway link", "Step 3 / Result or Output"],
+      "example": "Concrete worked numerical calculation, clinical case, or physiological pathway example",
+      "ar": "شرح مصري مباشر وواضح للفكرة والقانون أو المسار من غير رغي",
+      "exampleAr": "توضيح المثال أو المسألة بالمصري خطوة بخطوة عشان تبان في دماغ الطالب",
+      "hi": true
+    }
+  ]
+}
+
+TECHNICAL SLIDES:
+${slides.map(s => `--- Slide ${s.n} ---
+${s.t}`).join('\n')}`;
 
 const PROMPT_SMART_COMPS = (allSummaries) => `Create 3 to 6 HIGH-VALUE comparisons between major concepts in the uploaded lecture(s).
 CRITICAL RULES:
@@ -353,18 +400,45 @@ CRITICAL RULES:
 SYLLABUS:
 ${allSummaries.slice(0, 110).join('\n')}`;
 
-const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false) => `Generate ${count} high-quality English medical exam questions strictly from the reference notes below.
-Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : '75% MCQ (4 options) and 25% True/False'}.
-${isMaster ? 'Make this a realistic, challenging university exam covering as many DIFFERENT notes as possible.' : 'Test real understanding and clinical/conceptual reasoning, NOT naive copy-paste matching.'}
+const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false, difficulty = 'medium') => `Generate ${count} high-quality English medical exam questions strictly from the reference notes below.
+Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : qType === 'cases' ? 'MCQ ONLY (4 options) framed as short clinical scenarios / applied cases' : '75% MCQ (4 options) and 25% True/False'}.
+${isMaster ? (difficulty === 'hard'
+  ? 'DIFFICULTY: HARD UNIVERSITY EXAM (Professor Level). Write challenging clinical vignettes, mechanism-linking questions, and subtle differential comparisons. Cover as many DIFFERENT notes as possible.'
+  : 'DIFFICULTY: STANDARD UNIVERSITY EXAM. Test solid conceptual understanding and clinical application across as many DIFFERENT notes as possible.') : 'Test real understanding and clinical/conceptual reasoning, NOT naive copy-paste matching.'}
 
 STRICT ANTI-GUESSING RULES (CRITICAL):
 - OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and same grammatical structure! NEVER make the correct answer noticeably longer or more detailed than the 3 distractors.
-- Distractors MUST be medically plausible concepts from the same domain (no silly or obviously fake options).
+- ANTI-OBVIOUS DISTRACTORS: NEVER use giveaway qualifiers like "Minor", "Mild", "Superficial", "Simple", or "Rare" in wrong options when the question asks for "most complex", "severe", or "deep". All 4 options MUST sound equally serious, technical, and medically plausible.
 - Do NOT put "A)", "B)", "C)", "D)" prefixes inside the "o" array.
 - Keep ALL English medical terms in English inside "why" and "qMeaning".
 
 Return JSON ONLY:
 {"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
 
+VISUAL SPOTTER RULE:
+- If a note is marked [HAS_SLIDE_IMAGE], the student WILL SEE the slide's clinical photo / anatomy diagram / histology / experiment image above the question. Write a real practical SPOTTER question referring to the shown image (asking for the deformity/structure name, mechanism, or clinical feature) without revealing the answer in the question.
+
 REFERENCE NOTES:
-${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}`).join('\n')}`;
+${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}]${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]) ? ' [HAS_SLIDE_IMAGE]' : ''} ${c.title}: ${c.en}`).join('\n')}`;
+
+const PROMPT_GEN_SEQ_QS = (cardsBatch, qType = 'mix') => `Generate EXACTLY ${cardsBatch.length} high-quality English medical exam questions — ONE question for EACH reference note below, in the EXACT SAME ORDER (Note 1 -> Question 1, Note 2 -> Question 2, ..., Note ${cardsBatch.length} -> Question ${cardsBatch.length}).
+Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : '80% MCQ (4 options) and 20% True/False'}.
+
+CRITICAL SEQUENTIAL RULES:
+- STRICT 1-TO-1 ORDER: Do NOT skip any note, do NOT merge two notes into one question, and do NOT change the order.
+- Use the EXACT "cardId" from each note.
+- If a note is technical (formula, biostatistics calculation, anatomy attachment/innervation, or physiology pathway), test understanding/application of that exact formula, step, or pathway.
+- OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and grammatical structure! NEVER make the correct answer noticeably longer than the distractors.
+- ANTI-OBVIOUS DISTRACTORS (CRITICAL): NEVER use giveaway qualifiers like "Minor", "Mild", "Superficial", "Simple", or "Rare" in wrong options when the question asks for "most complex", "severe", or "deep". All 4 options MUST sound equally serious, technical, and medically plausible so the student must genuinely know the fact.
+- Do NOT put "A)", "B)", "C)", "D)" prefixes inside the "o" array.
+- Keep ALL English medical terms in English inside "why" and "qMeaning".
+
+Return JSON ONLY:
+{"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
+
+VISUAL SPOTTER RULE:
+- If a note is marked [HAS_SLIDE_IMAGE], the student WILL SEE the slide's clinical photo / anatomy diagram / histology / experiment image above the question (with bottom caption hidden).
+- For [HAS_SLIDE_IMAGE] notes, write a real practical SPOTTER question referring to the shown image (e.g., "Based on the shown image, which deformity / anatomical structure / histological feature / mechanism is depicted, and what is its key clinical characteristic?") — NEVER give away the answer name inside the question text!
+
+ORDERED REFERENCE NOTES (${cardsBatch.length} items):
+${cardsBatch.map((c, idx) => `${idx + 1}. ID:${c.id} | [${c.lecName} S${c.slide}]${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]) ? ' [HAS_SLIDE_IMAGE]' : ''} ${c.title}: ${c.en}${c.steps ? ' | Steps: ' + c.steps.join(' -> ') : ''}`).join('\n')}`;

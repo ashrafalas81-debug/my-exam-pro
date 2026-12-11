@@ -9,13 +9,14 @@ function fixVagueAr(title, ar) {
 
 function buildUnifiedCards(kb) {
   const cards = [];
-  const typeMap = { def: 'مفهوم / تعريف', cause: 'سبب / آلية', func: 'وظيفة / تطبيق', list: 'قائمة / خطوات' };
+  const typeMap = { def: 'مفهوم / تعريف', cause: 'سبب / آلية', func: 'وظيفة / تطبيق', list: 'قائمة / خطوات', tech: 'مسألة / قانون / مسار' };
 
   if (Array.isArray(kb.notes) && kb.notes.length) {
     kb.notes.forEach((x, idx) => {
       if (!x.title || (!x.en && !x.ar)) return;
-      const cat = ['def', 'cause', 'func', 'list'].includes(x.cat) ? x.cat : 'def';
+      const cat = ['def', 'cause', 'func', 'list', 'tech'].includes(x.cat) ? x.cat : 'def';
       const items = Array.isArray(x.items) && x.items.length ? x.items : null;
+      const steps = Array.isArray(x.steps) && x.steps.length ? x.steps : null;
       cards.push({
         id: x.id,
         cat,
@@ -27,10 +28,13 @@ function buildUnifiedCards(kb) {
         slide: Number(x.slide) || 1,
         seq: x.seq ?? idx,
         title: x.title,
-        en: x.en || (items ? items.join(' • ') : ''),
+        en: x.en || (steps ? steps.join(' → ') : (items ? items.join(' • ') : '')),
         items,
+        steps,
+        example: x.example || '',
+        exampleAr: x.exampleAr || '',
         ar: fixVagueAr(x.title, x.ar),
-        hi: !!x.hi
+        hi: cat === 'tech' ? true : !!x.hi
       });
     });
   } else {
@@ -131,7 +135,7 @@ async function readDocxFile(buf) {
   return slides;
 }
 
-async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct) {
+async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct, slideImgs = null, lecId = 'L1') {
   if (!window.JSZip) throw new Error('تأكد من اتصالك بالإنترنت');
   const zip = await JSZip.loadAsync(buf);
   const slideFiles = Object.keys(zip.files).filter(k => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
@@ -167,7 +171,12 @@ async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct
     onProg(basePct + 5, `قراءة الرسومات (${k + 1}/${diagramJobs.length})...`);
     await Promise.all(batch.map(async job => {
       try {
-        const b64 = await fileToJpegBase64(await zip.file(job.mediaPath).async('blob'), 1400, 0.75);
+        const mediaBlob = await zip.file(job.mediaPath).async('blob');
+        if (slideImgs && Object.keys(slideImgs).length < 28) {
+          const thumb = await fileToThumbDataUrl(mediaBlob).catch(() => '');
+          if (thumb) slideImgs[`${lecId}_${job.num}`] = { full: thumb, quiz: thumb };
+        }
+        const b64 = await fileToJpegBase64(mediaBlob, 1400, 0.75);
         const ocrTxt = await ocrSlideSmart(b64, job.num, lecName);
         if (ocrTxt && ocrTxt.length > 8) {
           const target = slides.find(s => s.n === job.num);
@@ -234,6 +243,49 @@ async function inspectAndAddFiles(fileList) {
 }
 
 /* ==================== ADAPTIVE PIPELINE (FAST + NO HANGING) ==================== */
+
+async function renderPageThumb(page, cropBottomRatio = 0) {
+  const vp = page.getViewport({ scale: 0.72 });
+  const c = document.createElement('canvas');
+  c.width = vp.width;
+  c.height = vp.height;
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  let out;
+  if (cropBottomRatio > 0) {
+    const c2 = document.createElement('canvas');
+    c2.width = vp.width;
+    c2.height = Math.max(80, Math.round(vp.height * (1 - cropBottomRatio)));
+    c2.getContext('2d').drawImage(c, 0, 0, vp.width, c2.height, 0, 0, vp.width, c2.height);
+    out = c2.toDataURL('image/jpeg', 0.62);
+    c2.width = 0; c2.height = 0;
+  } else {
+    out = c.toDataURL('image/jpeg', 0.62);
+  }
+  c.width = 0; c.height = 0;
+  return out;
+}
+
+function fileToThumbDataUrl(file, maxDim = 680, quality = 0.62) {
+  return new Promise((res) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const r = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * r); height = Math.round(height * r);
+      }
+      const c = document.createElement('canvas'); c.width = width; c.height = height;
+      c.getContext('2d').drawImage(img, 0, 0, width, height);
+      const out = c.toDataURL('image/jpeg', quality);
+      c.width = 0; c.height = 0;
+      URL.revokeObjectURL(url);
+      res(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(''); };
+    img.src = url;
+  });
+}
+
 async function renderPageJpeg(page) {
   const vp = page.getViewport({ scale: 1.15 }), c = document.createElement('canvas');
   c.width = vp.width; c.height = vp.height;
@@ -243,9 +295,11 @@ async function renderPageJpeg(page) {
   return out;
 }
 
-async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, isPastExam, onProg) {
+async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, isPastExam, onProg, studyPref = {}) {
+  const pace = studyPref.pace || 'normal';
+  const STAGE_SIZE = 50; // 4 stages of 50 slides = 200 slides max
   let budget = MAX_SLIDES_TOTAL;
-  const lectures = [], rawSlides = {}, kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
+  const lectures = [], rawSlides = {}, slideImgs = {}, kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
   const sources = [...sourceBasket];
   if (pastedText && pastedText.trim().length >= 30) {
     const pSlides = splitPlainText(pastedText.trim());
@@ -253,12 +307,14 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   }
   if (!sources.length) throw new Error('أضف ملفاً أو صوراً أو الصق نصاً للبدء.');
 
+  // Step 1: Collect slides across all sources (up to 200) while preserving exact lecture & slide identity
+  const unifiedSlides = [];
   for (let f = 0; f < sources.length; f++) {
     if (budget <= 0) break;
-    const src = sources[f], lecId = 'L' + (f + 1), lecName = src.name;
+    const src = sources[f], lecId = 'L' + (f + 1), lecName = src.name, lecIdx = f + 1;
     const fromP = Math.max(1, parseInt(src.from, 10) || 1);
     const toP = Math.max(fromP, Math.min(src.total || 9999, parseInt(src.to, 10) || src.total || 1));
-    const basePct = Math.round((f / sources.length) * 82);
+    const basePct = Math.round((f / sources.length) * 35);
     onProg(basePct + 2, `قراءة ${lecName} (${fromP}–${toP})...`);
 
     let slides = [], ocrCount = 0, take = 0, hash = '';
@@ -281,13 +337,24 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
         for (const item of batchRes) {
           slides.push({ n: item.n, t: item.t });
           if (item.t.length < IMG_THRESHOLD) imgPages.push({ i: item.n, page: item.page, txt: item.t });
+          const looksVisual = item.n > 1 && (
+            (item.t.length >= 12 && item.t.length < 220 && !/^(thank you|references|cited literature|contents)/i.test(item.t)) ||
+            /(?:figure\s*\d|diagram|clinical example|clinical image|anterior view|lateral view|type\s*\d|deformity|histolog|anatomy|experiment|graph|curve)/i.test(item.t)
+          );
+          if (looksVisual && Object.keys(slideImgs).length < 28) {
+            try {
+              const fullThumb = await renderPageThumb(item.page, 0);
+              const quizThumb = await renderPageThumb(item.page, 0.16); // Crop bottom 16% to hide caption/title in Spotter Qs
+              if (fullThumb) slideImgs[`${lecId}_${item.n}`] = { full: fullThumb, quiz: quizThumb || fullThumb };
+            } catch {}
+          }
         }
       }
       if ((enableOcr || (take > 0 && imgPages.length / take >= 0.6)) && imgPages.length) {
         const maxOcr = Math.min(imgPages.length, MAX_OCR_PER_FILE);
         for (let k = 0; k < maxOcr; k += 3) {
           const batch = imgPages.slice(k, Math.min(maxOcr, k + 3));
-          onProg(basePct + 5, `قراءة الصفحات المصورة (${k + 1}/${maxOcr})...`);
+          onProg(basePct + 5, `قراءة الرسومات (${k + 1}/${maxOcr})...`);
           await Promise.all(batch.map(async ({ i, page, txt }) => {
             const ocrTxt = await ocrSlideSmart(await renderPageJpeg(page), i, lecName);
             if (ocrTxt && ocrTxt.length > 8) { slides.find(s => s.n === i).t = (txt ? txt + ' ' : '') + ocrTxt; ocrCount++; }
@@ -296,7 +363,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       }
     } else if (src.kind === 'pptx') {
       const buf = await src.file.arrayBuffer(); hash = fastHash(src.file.name, buf);
-      const res = await readPptxFile(buf, lecName, fromP, Math.min(toP, fromP + budget - 1), enableOcr, onProg, basePct);
+      const res = await readPptxFile(buf, lecName, fromP, Math.min(toP, fromP + budget - 1), enableOcr, onProg, basePct, slideImgs, lecId);
       slides = res.slides; take = slides.length; budget -= take; ocrCount = res.ocrCount;
     } else if (src.kind === 'docx') {
       const buf = await src.file.arrayBuffer(); hash = fastHash(src.file.name, buf);
@@ -310,7 +377,15 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       for (let k = 0; k < take; k += 3) {
         const batch = imgs.slice(k, Math.min(take, k + 3));
         onProg(basePct + 5, `قراءة الصور (${k + 1}/${take})...`);
-        const resBatch = await Promise.all(batch.map(async (imgFile, idx) => ({ n: fromP + k + idx, t: await ocrSlideSmart(await fileToJpegBase64(imgFile), fromP + k + idx, lecName) || '' })));
+        const resBatch = await Promise.all(batch.map(async (imgFile, idx) => {
+          const pNum = fromP + k + idx;
+          const [ocrTxt, thumb] = await Promise.all([
+            ocrSlideSmart(await fileToJpegBase64(imgFile), pNum, lecName).catch(() => ''),
+            Object.keys(slideImgs).length < 28 ? fileToThumbDataUrl(imgFile) : Promise.resolve('')
+          ]);
+          if (thumb) slideImgs[`${lecId}_${pNum}`] = { full: thumb, quiz: thumb };
+          return { n: pNum, t: ocrTxt || '' };
+        }));
         resBatch.forEach(s => { slides.push(s); if (s.t.length > 8) ocrCount++; });
       }
     } else if (src.kind === 'pasted') {
@@ -318,70 +393,105 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       slides = splitPlainText(src.text).slice(0, budget); take = slides.length; budget -= take;
     }
 
-    const valid = slides.filter(s => s.t.length >= 20).map(s => ({ n: s.n, t: s.t.slice(0, 2600) }));
-    valid.forEach(s => { rawSlides[`${lecId}_${s.n}`] = s.t; });
+    const valid = slides.filter(s => s.t.length >= 18).map(s => ({ n: s.n, t: s.t.slice(0, 2800) }));
     if (!valid.length) throw new Error(`لم نجد نصاً مقروءاً في "${lecName}".`);
 
-    const cacheKey = `eng_v32_${isPastExam ? 'ex_' : ''}${hash}_${fromP}_${toP}`;
-    let lecData = forceFresh ? null : await DB.get(cacheKey);
-    const hasCached = lecData && Array.isArray(lecData.notes) && lecData.notes.length > 0;
+    valid.forEach(s => {
+      rawSlides[`${lecId}_${s.n}`] = s.t;
+      unifiedSlides.push({
+        lecId, lecName, lecIdx, hash,
+        n: s.n,
+        t: s.t,
+        isTech: detectTechnicalSlide(s)
+      });
+    });
 
-    if (hasCached) {
-      onProg(basePct + 20, `${lecName}: جاهز فوراً!`);
+    lectures.push({ id: lecId, name: `${lecName} (${fromP}–${toP})`, totalSlides: take, ocrCount });
+  }
+
+  // Step 2: Process in 4 clear stages of 50 slides (50 x 4) across the unified slide stream
+  const stages = [];
+  for (let i = 0; i < unifiedSlides.length; i += STAGE_SIZE) {
+    stages.push(unifiedSlides.slice(i, i + STAGE_SIZE));
+  }
+
+  let globalNoteIdx = 0;
+  for (let stIdx = 0; stIdx < stages.length; stIdx++) {
+    const stageSlides = stages[stIdx];
+    const stStart = stIdx * STAGE_SIZE + 1;
+    const stEnd = stIdx * STAGE_SIZE + stageSlides.length;
+    const stBasePct = 36 + Math.round((stIdx / Math.max(1, stages.length)) * 52);
+    const stSpanPct = Math.max(8, Math.round(52 / Math.max(1, stages.length)));
+
+    const stageSig = stageSlides.map(x => `${x.lecId}:${x.n}:${x.t.length}`).join('|');
+    const stageHash = fastHash(`st_${stIdx}_${pace}`, new TextEncoder().encode(stageSig).buffer);
+    const cacheKey = `eng_v40_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
+    let stageData = forceFresh ? null : await DB.get(cacheKey);
+
+    if (stageData && Array.isArray(stageData.notes) && stageData.notes.length) {
+      onProg(stBasePct + stSpanPct, `المرحلة ${stIdx + 1}/${stages.length} (${stStart}–${stEnd}): جاهزة!`);
     } else {
-      lecData = { notes: [] };
-      const chunks = []; let curChunk = [], curChars = 0;
-      for (const sl of valid) {
-        if (curChunk.length >= CHUNK_SIZE || (curChunk.length && curChars + sl.t.length > MAX_CHUNK_CHARS)) {
-          chunks.push(curChunk); curChunk = []; curChars = 0;
+      stageData = { notes: [] };
+      // Group consecutive slides from the same lecture & same track (technical vs standard)
+      const miniGroups = [];
+      let cur = null;
+      for (const sl of stageSlides) {
+        if (!cur || cur.lecId !== sl.lecId || cur.isTech !== sl.isTech || cur.items.length >= CHUNK_SIZE || cur.chars + sl.t.length > MAX_CHUNK_CHARS) {
+          cur = { lecId: sl.lecId, lecName: sl.lecName, lecIdx: sl.lecIdx, isTech: sl.isTech, items: [sl], chars: sl.t.length };
+          miniGroups.push(cur);
+        } else {
+          cur.items.push(sl);
+          cur.chars += sl.t.length;
         }
-        curChunk.push(sl); curChars += sl.t.length;
       }
-      if (curChunk.length) chunks.push(curChunk);
 
-      const WORKERS = Math.min(chunks.length, valid.length > 100 ? 5 : 6);
-      const chunkResults = new Array(chunks.length).fill(null);
-      let nextIdx = 0, doneChunks = 0;
-      const fileSpanPct = Math.max(12, Math.round(78 / Math.max(1, sources.length)));
+      const WORKERS = Math.min(miniGroups.length, 6);
+      const grpResults = new Array(miniGroups.length).fill(null);
+      let nextG = 0, doneG = 0;
 
       const worker = async () => {
-        while (nextIdx < chunks.length) {
-          const myIdx = nextIdx++;
-          const part = chunks[myIdx];
-          const prevSl = myIdx > 0 ? chunks[myIdx - 1][chunks[myIdx - 1].length - 1] : null;
-          const sStart = part[0].n, sEnd = part[part.length - 1].n;
-          const curPct = Math.min(88, basePct + 6 + Math.round((doneChunks / Math.max(1, chunks.length)) * fileSpanPct));
-          onProg(curPct, `تجهيز ${lecName} (صفحة ${sStart}–${sEnd})...`);
+        while (nextG < miniGroups.length) {
+          const myG = nextG++;
+          const grp = miniGroups[myG];
+          const prevSl = myG > 0 ? miniGroups[myG - 1].items[miniGroups[myG - 1].items.length - 1] : null;
+          const pct = Math.min(88, stBasePct + Math.round((doneG / Math.max(1, miniGroups.length)) * stSpanPct));
+          onProg(pct, `المرحلة ${stIdx + 1}/${stages.length} · ${grp.lecName} (S${grp.items[0].n}–S${grp.items[grp.items.length-1].n})...`);
 
-          const res = await callAI(
-            PROMPT_EXTRACT_CHUNK(part, lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 200)}` : '', isPastExam),
-            true, 4200, null, 24000
-          ).catch(() => null);
+          const prompt = grp.isTech
+            ? PROMPT_EXTRACT_TECH_CHUNK(grp.items, grp.lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 180)}` : '', pace)
+            : PROMPT_EXTRACT_CHUNK(grp.items, grp.lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 180)}` : '', isPastExam, pace);
 
-          chunkResults[myIdx] = res;
-          doneChunks++;
-          const updPct = Math.min(89, basePct + 6 + Math.round((doneChunks / Math.max(1, chunks.length)) * fileSpanPct));
-          onProg(updPct, `تم تجهيز ${doneChunks} من ${chunks.length} أجزاء...`);
+          const res = await callAI(prompt, true, grp.isTech ? 4600 : 4000, null, 25000).catch(() => null);
+          if (res && Array.isArray(res.notes)) {
+            grpResults[myG] = res.notes.map(n => ({
+              ...n,
+              cat: grp.isTech ? 'tech' : n.cat,
+              lecId: grp.lecId,
+              lecName: grp.lecName,
+              lecIdx: grp.lecIdx
+            }));
+          }
+          doneG++;
         }
       };
 
       await Promise.all(Array.from({ length: WORKERS }, () => worker()));
-
-      for (const res of chunkResults) {
-        if (res && Array.isArray(res.notes)) lecData.notes.push(...res.notes);
-      }
-      if (lecData.notes.length > 0) await DB.set(cacheKey, lecData);
+      for (const arr of grpResults) if (Array.isArray(arr)) stageData.notes.push(...arr);
+      if (stageData.notes.length > 0) await DB.set(cacheKey, stageData);
     }
 
-    lectures.push({ id: lecId, name: `${lecName} (${fromP}–${toP})`, totalSlides: take, ocrCount });
-    (lecData.notes || []).forEach((it, idx) => {
-      const cat = ['def', 'cause', 'func', 'list'].includes(it.cat) ? it.cat : 'def';
-      const noteObj = { ...it, cat, id: `${lecId}-n-${idx}`, lec: lecId, lecIdx: f + 1, lecName, seq: idx };
+    (stageData.notes || []).forEach(it => {
+      const cat = ['def', 'cause', 'func', 'list', 'tech'].includes(it.cat) ? it.cat : 'def';
+      const lecId = it.lecId || (lectures[0]?.id || 'L1');
+      const lecName = it.lecName || (lectures[0]?.name || 'محاضرة');
+      const lecIdx = it.lecIdx || 1;
+      const noteObj = { ...it, cat, id: `${lecId}-n-${globalNoteIdx++}`, lec: lecId, lecIdx, lecName, seq: globalNoteIdx };
       kb.notes.push(noteObj);
       if (cat === 'def') kb.defs.push({ ...noteObj, term: noteObj.title });
       else if (cat === 'cause') kb.causes.push(noteObj);
       else if (cat === 'func') kb.funcs.push(noteObj);
       else if (cat === 'list') kb.lists.push(noteObj);
+      else if (cat === 'tech') kb.funcs.push(noteObj);
     });
   }
 
@@ -393,15 +503,15 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   if (!summaries.length) throw new Error('لم يتم استخراج معلومات — حاول مرة أخرى.');
 
   if (summaries.length >= 4) {
-    onProg(90, 'تجميع المقارنات الشاملة...');
+    onProg(91, 'تجميع المقارنات الشاملة...');
     try {
-      const cRes = await callAI(PROMPT_SMART_COMPS(summaries), true, 2400, w => onProg(92, w), 20000);
+      const cRes = await callAI(PROMPT_SMART_COMPS(summaries), true, 2500, w => onProg(94, w), 22000);
       (cRes.comps || []).forEach((c, idx) => kb.comps.push({ ...c, id: `ALL-comp-${idx}`, lecName: 'مقارنة شاملة' }));
     } catch {}
   }
   onProg(100, 'خطة المذاكرة جاهزة!');
   const title = sources.length === 1 ? sources[0].name : `${sources[0].name} (+${sources.length - 1})`;
-  return { title, lectures, rawSlides, kb, cards: buildUnifiedCards(kb) };
+  return { title, lectures, rawSlides, slideImgs, kb, cards: buildUnifiedCards(kb) };
 }
 
 /* ==================== PDF EXPORT ==================== */

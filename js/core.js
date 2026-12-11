@@ -42,7 +42,7 @@ const IC = {
 const $ = s => document.querySelector(s);
 
 /* ==================== ADAPTIVE SPEED & STABILITY CONFIG ==================== */
-const MAX_SLIDES_TOTAL = 250;
+const MAX_SLIDES_TOTAL = 200;
 const MAX_OCR_PER_FILE = 40;
 const MAX_IMAGES_DIRECT = 50;
 const CHUNK_SIZE = 6;          // Fast, high-detail chunks (zero rushing on any slide)
@@ -116,7 +116,7 @@ function shuffleQuestion(q) {
 /* Safe <bdi> formatting so compound terms like Atlanto-occipital NEVER split or break */
 function fmtAr(s) {
   const raw = cleanTxt(s);
-  const marked = raw.replace(/([A-Za-z][A-Za-z0-9\-\/\(\)]{1,}(?:\s+[A-Za-z0-9\-\/\(\)]+)*)/g, m => {
+  const marked = raw.replace(/([A-Za-z][A-Za-z0-9\-\/]{1,}(?:\s+[A-Za-z0-9][A-Za-z0-9\-\/]*)*)/g, m => {
     const trimmed = m.trim();
     if (trimmed.length < 2) return m;
     return `\u0001${trimmed}\u0002`;
@@ -189,13 +189,15 @@ let S = {
   shelf: 'defs',
   masterExamCount: 25,
   lectures: [],
+  studyPref: { pace: 'normal', status: 'fresh', focusLec: 'all' },
   rawSlides: {},
+  slideImgs: {},
   kb: { defs: [], comps: [], causes: [], funcs: [], lists: [] },
   cards: [],
   groupDone: {},
   flaggedIds: [],
   wrongIds: [],
-  masterExams: {},
+  examHistory: [],
   coveredIds: [],
   savedGroup: null,
   savedQuiz: null
@@ -215,9 +217,9 @@ function syncCurrentWorkspace() {
   const idx = workspaces.findIndex(w => w.id === currentWsId);
   if (idx >= 0) {
     workspaces[idx].data = {
-      lectures: S.lectures, rawSlides: S.rawSlides || {}, kb: S.kb, cards: S.cards,
+      lectures: S.lectures, rawSlides: S.rawSlides || {}, slideImgs: S.slideImgs || {}, studyPref: S.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' }, kb: S.kb, cards: S.cards,
       groupDone: S.groupDone, flaggedIds: S.flaggedIds,
-      wrongIds: S.wrongIds, masterExams: S.masterExams, coveredIds: S.coveredIds
+      wrongIds: S.wrongIds, examHistory: S.examHistory || [], coveredIds: S.coveredIds
     };
   }
 }
@@ -277,13 +279,15 @@ function loadWorkspace(id) {
   currentWsId = id;
   activeGroup = null; activeQuiz = null; prefetchedChecks = {};
   S.lectures = Array.isArray(ws.data?.lectures) ? ws.data.lectures : [];
+  S.studyPref = ws.data?.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' };
   S.rawSlides = ws.data?.rawSlides || {};
+  S.slideImgs = ws.data?.slideImgs || {};
   S.kb = ws.data?.kb || { defs:[], comps:[], causes:[], funcs:[], lists:[] };
   S.cards = Array.isArray(ws.data?.cards) ? ws.data.cards : [];
   S.groupDone = ws.data?.groupDone || {};
   S.flaggedIds = ws.data?.flaggedIds || [];
   S.wrongIds = ws.data?.wrongIds || [];
-  S.masterExams = ws.data?.masterExams || {};
+  S.examHistory = Array.isArray(ws.data?.examHistory) ? ws.data.examHistory : [];
   S.coveredIds = ws.data?.coveredIds || [];
   S.savedGroup = null; S.savedQuiz = null;
   S.view = S.cards.length ? 'hub' : 'upload';

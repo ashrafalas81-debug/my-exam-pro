@@ -127,12 +127,12 @@ function handleTutorChip(type) {
   }
 
   if (type === 'simplify') {
-    sendTutorMessage('بسّطلي المعلومة دي أكتر بمثال حي من الجسم أو الحياة اليومية عشان تثبت في دماغي.');
+    sendTutorMessage('اديني مثال عملي أو رقمي واضح يثبّت الفكرة دي في 4 سطور من غير تطويل.');
     return;
   }
 
   if (type === 'full_slide') {
-    sendTutorMessage('اشرحلي السلايد دي كاملة من أولها لآخرها بالتسلسل وبأسلوب بسيط ومفهوم.');
+    sendTutorMessage('لخّصلي السلايد دي بالتسلسل (القانون أو الفكرة ← الخطوات/المسار ← النقطة المهمة في الامتحان) باختصار واضح.');
   }
 }
 
@@ -165,7 +165,7 @@ async function sendTutorMessage(userText) {
       ...recentHistory
     ];
 
-    const reply = await callTutorChat(messages, 750, 20000);
+    const reply = await callTutorChat(messages, 520, 20000);
     tutorChats[c.id].push({ role: 'assistant', text: reply });
   } catch (err) {
     tutorChats[c.id].push({ role: 'assistant', text: `حصلت مشكلة بسيطة في الاتصال: ${err.message || 'حاول تاني بعد لحظة'}` });
