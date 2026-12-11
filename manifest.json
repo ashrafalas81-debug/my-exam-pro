@@ -1,0 +1,19 @@
+{
+  "name": "My Exam Pro",
+  "short_name": "My Exam Pro",
+  "description": "منصة المراجعة والاختبارات الطبية الذكية",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F7FA",
+  "theme_color": "#0D7A6F",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
