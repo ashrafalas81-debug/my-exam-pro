@@ -18,7 +18,9 @@ function viewUpload() {
     <div id="srcList" class="src-list"></div>
     <div id="budgetWrap"></div>
 
-    <details style="margin-top:12px">
+    <label class="chk-row" style="margin-top:10px"><input type="checkbox" id="chkOcr" checked><span>اقرأ الصور والرسومات في السلايدات (أبطأ وأغلى)</span></label>
+
+    <details style="margin-top:8px">
       <summary>${IC.plus('sm')} <span>لصق نص مباشر أو خيارات إضافية</span></summary>
       <div style="margin-top:8px">
         <textarea id="pasteTxt" placeholder="الصق هنا أي ملخص أو أسئلة امتحان سابق..."></textarea>
@@ -153,12 +155,18 @@ function viewUpload() {
     try {
       const studyPref = { pace: 'normal', status: 'fresh', focusLec: 'all' };
       S.studyPref = studyPref;
-      const res = await runEngineering(pendingSources, pastedVal, false, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg, studyPref);
+      const enableOcr = $('#chkOcr') ? $('#chkOcr').checked : true;
+      const res = await runEngineering(pendingSources, pastedVal, enableOcr, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg, studyPref);
       S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.slideImgs = res.slideImgs || {}; S.pdfBinKeys = res.pdfBinKeys || {}; S.kb = res.kb; S.cards = res.cards;
       S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.examHistory = []; S.coveredIds = [];
       S.savedGroup = null; S.savedQuiz = null; S.view = 'hub';
       pendingSources = []; activeGroup = null; activeQuiz = null; prefetchedChecks = {};
       addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, slideImgs: S.slideImgs, pdfBinKeys: S.pdfBinKeys, studyPref: S.studyPref, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], examHistory: [], coveredIds: [] });
+      if (res.ocrStats && res.ocrStats.figureSlides > 0) {
+        const { ocrRead, figureSlides, ocrSkipped, ocrFailed } = res.ocrStats;
+        const extra = [ocrSkipped ? `تخطي ${ocrSkipped}` : '', ocrFailed ? `تعذر ${ocrFailed}` : ''].filter(Boolean).join(' · ');
+        showToast(`قرأنا الرسومات في ${ocrRead} من ${figureSlides} سلايد${extra ? ` (${extra})` : ''}`, ocrFailed ? 'err' : 'ok');
+      }
       setTimeout(render, 350);
     } catch (e) {
       $('#procCard').classList.add('hide');

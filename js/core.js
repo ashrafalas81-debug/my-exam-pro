@@ -46,7 +46,7 @@ const $ = s => document.querySelector(s);
 
 /* ==================== ADAPTIVE SPEED & STABILITY CONFIG ==================== */
 const MAX_SLIDES_TOTAL = 250;
-const MAX_OCR_PER_FILE = 40;
+const MAX_OCR_PER_FILE = 120;
 const MAX_IMAGES_DIRECT = 50;
 const CHUNK_SIZE = 6;          // Fast, high-detail chunks (zero rushing on any slide)
 const MAX_CHUNK_CHARS = 4400;  // Crisp char ceiling for ~5-8s response times

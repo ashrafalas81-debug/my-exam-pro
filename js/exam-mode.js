@@ -2,17 +2,58 @@
 /* ==================== VIEW 6: ISOLATED TRAINING SETUP (ALL 5 OR SINGLE GROUP + OPTIONS) ==================== */
 const SEQ_BATCH_SIZE = 10;
 
+function markFigureCards(cards) {
+  return cards.map(c => {
+    const img = S.slideImgs?.[`${c.lec}_${c.slide}`];
+    return { ...c, _hasFig: !!(img && img.isRealSpotter && img.crop) };
+  });
+}
+
+async function attachAndVerifyFigures(qs, markedCards, qType = 'mix') {
+  const maxFigs = Math.max(0, Math.floor(qs.length * 0.30));
+  if (!maxFigs) return qs;
+  const byId = new Map(markedCards.map(c => [c.id, c]));
+  let count = 0;
+  const checks = [];
+  qs.forEach((q, idx) => {
+    const c = byId.get(q.cardId);
+    if (!c || !c._hasFig || count >= maxFigs || q.k === 'match') return;
+    const crop = S.slideImgs[`${c.lec}_${c.slide}`].crop;
+    const b64 = crop.includes(',') ? crop.split(',')[1] : '';
+    if (!b64) return;
+    q.fig = { lec: c.lec, slide: c.slide, idx: 0 };
+    count++;
+    const ansTxt = q.k === 'tf' ? (q.a ? 'True' : 'False') : (q.o?.[q.a] || '');
+    checks.push({ idx, q, c, b64, ansTxt });
+  });
+  await Promise.all(checks.map(async ({ idx, q, c, b64, ansTxt }) => {
+    const ok = await checkAnswerNotVisible(b64, q.q, ansTxt).catch(() => false);
+    if (ok) return;
+    try {
+      const r = await callAI(PROMPT_GEN_SEQ_QS([{ ...c, _hasFig: false }], qType === 'cases' ? 'mcq' : qType, false), true, 1200, null, 18000);
+      const nq = r?.qs?.[0];
+      if (nq && nq.q && (nq.k === 'tf' ? typeof nq.a === 'boolean' : Array.isArray(nq.o) && nq.o.length >= 2 && Number.isInteger(nq.a))) {
+        qs[idx] = { ...shuffleQuestion(nq), cardId: c.id, diff: q.diff, pick: null, flagged: false };
+        return;
+      }
+    } catch {}
+    delete qs[idx].fig;
+  }));
+  return qs;
+}
+
 async function generateSeqBatch(cardsBatch, qType, onWait = null) {
-  const res = await callAI(PROMPT_GEN_SEQ_QS(cardsBatch, qType), true, 5200, onWait, 28000);
+  const marked = markFigureCards(cardsBatch);
+  const allowFigs = marked.some(c => c._hasFig);
+  const res = await callAI(PROMPT_GEN_SEQ_QS(marked, qType, allowFigs), true, 5200, onWait, 28000);
   const rawQs = Array.isArray(res?.qs) ? res.qs : [];
   const validQs = rawQs
     .filter(q => q && q.q && (q.k === 'tf' ? typeof q.a === 'boolean' : Array.isArray(q.o) && q.o.length >= 2 && Number.isInteger(q.a)))
     .map((q, idx) => {
-      // Ensure cardId is strictly mapped to the corresponding card in sequence if missing/mismatched
-      const matched = cardsBatch.find(c => c.id === q.cardId) || cardsBatch[Math.min(idx, cardsBatch.length - 1)];
+      const matched = marked.find(c => c.id === q.cardId) || marked[Math.min(idx, marked.length - 1)];
       return { ...shuffleQuestion(q), cardId: matched ? matched.id : q.cardId, pick: null };
     });
-  return validQs;
+  return allowFigs ? await attachAndVerifyFigures(validQs, marked, qType) : validQs;
 }
 
 let seqPrefetchPromise = null;
@@ -316,7 +357,9 @@ function viewExamsList() {
     $('#exMsg').innerHTML = `<div class="gen-loader"><span class="gen-spinner"></span><span>جاري طباعة ورقة الامتحان (${realCount} سؤال)...</span></div>`;
 
     try {
-      const res = await callAI(PROMPT_GEN_QS(subset, realCount, qType, true, diff), true, 6800, w => $('#exMsg').textContent = w, 32000);
+      const markedSub = markFigureCards(subset);
+      const allowFigs = markedSub.some(c => c._hasFig);
+      const res = await callAI(PROMPT_GEN_QS(markedSub, realCount, qType, true, diff, allowFigs), true, 6800, w => $('#exMsg').textContent = w, 32000);
       const qs = (res.qs || [])
         .filter(q => {
           if (!q || !q.q) return false;
@@ -330,6 +373,7 @@ function viewExamsList() {
           return { ...sh, diff: dVal, pick: sh.k === 'match' ? sh.colA.map(() => null) : null, flagged: false };
         });
       if (!qs.length) throw new Error('تعذر تجهيز الامتحان، حاول مرة أخرى');
+      if (allowFigs) await attachAndVerifyFigures(qs, markedSub, qType);
 
       // Progressive ordering for Final Mix (Easy -> Medium -> Hard), shuffled within each tier!
       for (let i = qs.length - 1; i > 0; i--) {
@@ -487,9 +531,10 @@ function renderActiveQuiz() {
           ${ref ? `<span class="mut" style="font-size:11.5px">${esc(ref.lecName)} · Slide ${ref.slide}</span>` : ''}
         </div>
         ${(() => {
-          const imgObj = ref && S.slideImgs ? S.slideImgs[`${ref.lec}_${ref.slide}`] : null;
+          const key = w.fig ? `${w.fig.lec}_${w.fig.slide}` : (ref ? `${ref.lec}_${ref.slide}` : '');
+          const imgObj = key && S.slideImgs ? S.slideImgs[key] : null;
           const src = imgObj ? (imgObj.crop || imgObj.full || '') : '';
-          return src ? `<div class="slide-img-wrap"><img src="${src}" alt="Slide"></div>` : '';
+          return src ? `<div class="slide-img-wrap"><img src="${src}" alt="${w.fig ? 'Figure' : 'Slide'}" loading="lazy"></div>` : '';
         })()}
         <div class="q-text" style="font-size:15.5px;margin-top:8px">${esc(w.q)}</div>
         ${!w.ok ? `<div class="mut" style="margin-bottom:6px">إجابتك: <b style="color:var(--red)">${esc(userTxt)}</b></div>` : ''}
@@ -555,6 +600,11 @@ function renderActiveQuiz() {
               <button class="btn sm ${q.flagged ? 'soft' : 'sec'}" id="btnFlagQ" style="${q.flagged ? 'border-color:var(--yel);color:var(--yel);background:var(--yel-s)' : ''}">${IC.flag('sm')} <span>${q.flagged ? 'معلّم للمراجعة' : 'علّم للمراجعة'}</span></button>
             </div>`}
 
+          ${(() => {
+            const imgObj = q.fig && S.slideImgs ? S.slideImgs[`${q.fig.lec}_${q.fig.slide}`] : null;
+            const src = imgObj ? (imgObj.crop || imgObj.full || '') : '';
+            return src ? `<div class="slide-img-wrap"><img src="${src}" alt="Figure" loading="lazy"></div>` : '';
+          })()}
           <div class="q-text">${esc(q.q)}</div>
           ${!isRealExam && az.showMeaning ? `<div class="slide-panel"><b class="flex" style="color:var(--pri)">${IC.msg('sm')} <span>معنى السؤال:</span></b><div style="margin-top:4px">${fmtAr(q.qMeaning || 'اقرأ السؤال بهدوء وركز على المطلوب.')}</div></div>` : ''}
           ${q.k === 'match' ? (() => {

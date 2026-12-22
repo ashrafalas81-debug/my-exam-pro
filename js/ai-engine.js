@@ -206,7 +206,9 @@ async function callAI(prompt, json = true, maxTok = 3800, onWait = null, timeout
 
 async function ocrSlideSmart(b64, slideNum, lecName) {
   const routes = getVisionRouteChain();
-  const promptTxt = `Extract ALL examinable text, diagram labels, tables, and anatomical terms from Slide ${slideNum} of "${lecName}". Plain English only. If blank/logo, reply "NONE".`;
+  if (!routes.length) throw new Error('لا يوجد مفتاح API مفعل لقراءة الصور');
+  const promptTxt = `Extract ALL examinable text, diagram labels, and anatomical terms from Slide ${slideNum} of "${lecName}". If there is any table, format it as rows with cells separated by " | " (one row per line) instead of prose. Plain English only. If blank or decorative logo only, reply "NONE".`;
+  let lastErr = null;
   for (const route of routes) {
     if (modelCooldowns[`${route.prov}:${route.model}`] && Date.now() < modelCooldowns[`${route.prov}:${route.model}`]) continue;
     try {
@@ -227,9 +229,28 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
         ], false, 900, 18000);
       }
       return txt === 'NONE' ? '' : txt;
+    } catch (err) {
+      lastErr = err;
+      if (err.fatal) continue;
+    }
+  }
+  throw new Error(lastErr ? lastErr.message : 'تعذر قراءة الصورة');
+}
+
+async function checkAnswerNotVisible(figCropB64, questionText, correctAnswerText) {
+  const routes = getVisionRouteChain();
+  if (!routes.length || !figCropB64) return false;
+  const promptTxt = `Look at this diagram crop. Question: "${questionText}". Correct answer: "${correctAnswerText}". Is the correct answer written, labeled, or directly readable in the image? Reply ONLY "YES" or "NO".`;
+  for (const route of routes) {
+    if (modelCooldowns[`${route.prov}:${route.model}`] && Date.now() < modelCooldowns[`${route.prov}:${route.model}`]) continue;
+    try {
+      const txt = route.prov === 'or'
+        ? await callOpenRouterModel(route.model, [{ role: 'user', content: [{ type: 'text', text: promptTxt }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + figCropB64 } }] }], false, 10, 12000)
+        : await callDirectGeminiModel(route.model, '', [{ text: promptTxt }, { inlineData: { mimeType: 'image/jpeg', data: figCropB64 } }], false, 10, 12000);
+      return /^no\b/i.test(String(txt || '').trim());
     } catch (err) { if (err.fatal) continue; }
   }
-  return '';
+  return false;
 }
 
 
@@ -431,8 +452,11 @@ function buildExamBlueprint(count, difficulty = 'mix', qType = 'mix') {
   return { easyN, medN, hardN, mcqN, tfN, matchN };
 }
 
-const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false, difficulty = 'mix') => {
+const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false, difficulty = 'mix', allowFigures = false) => {
   const bp = buildExamBlueprint(count, difficulty, qType);
+  const figRule = allowFigures
+    ? '- FIGURES: Only for notes marked [HAS FIGURE], you may refer to the attached figure (which is cropped to the diagram alone, without slide text). Do not test details only legible at full resolution, and NEVER refer to slides or slide numbers. For all other notes, NEVER refer to any image, figure, or slide.'
+    : '- SELF-CONTAINED TEXT ONLY: NEVER write "According to the shown image", "Based on this figure", or refer to any picture or slide.';
   return `You are a senior university professor writing a high-standard, methodologically structured Medical/Physiotherapy Final Exam.
 Generate EXACTLY ${count} questions strictly from the reference notes below.
 
@@ -456,7 +480,7 @@ Tag EVERY question with "diff": "easy" | "medium" | "hard" matching these exact 
 - OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and grammatical form. NEVER make the correct answer noticeably longer than distractors.
 - PLAUSIBLE DISTRACTORS: Every wrong option must be a real, serious medical term/concept from the syllabus — never silly or obviously weak words.
 - NO PREFIXES: Never put "A)", "B)", "1.", etc. inside "o", "colA", or "colB".
-- SELF-CONTAINED TEXT ONLY: NEVER write "According to the shown image", "Based on this figure", or refer to any picture or slide.
+${figRule}
 - Keep ALL English medical terms in English letters inside "why" and "qMeaning".
 
 Return JSON ONLY:
@@ -466,10 +490,10 @@ Return JSON ONLY:
 ]}
 
 REFERENCE NOTES:
-${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}`).join('\n')}`;
+${cardsSubset.map(c => `ID:${c.id}${allowFigures && c._hasFig ? ' [HAS FIGURE]' : ''} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}`).join('\n')}`;
 };
 
-const PROMPT_GEN_SEQ_QS = (cardsBatch, qType = 'mix') => `Generate EXACTLY ${cardsBatch.length} high-quality English medical exam questions — ONE question for EACH reference note below, in the EXACT SAME ORDER (Note 1 -> Question 1, Note 2 -> Question 2, ..., Note ${cardsBatch.length} -> Question ${cardsBatch.length}).
+const PROMPT_GEN_SEQ_QS = (cardsBatch, qType = 'mix', allowFigures = false) => `Generate EXACTLY ${cardsBatch.length} high-quality English medical exam questions — ONE question for EACH reference note below, in the EXACT SAME ORDER (Note 1 -> Question 1, Note 2 -> Question 2, ..., Note ${cardsBatch.length} -> Question ${cardsBatch.length}).
 Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : '80% MCQ (4 options) and 20% True/False'}.
 
 CRITICAL SEQUENTIAL RULES:
@@ -485,7 +509,9 @@ Return JSON ONLY:
 {"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
 
 IMPORTANT RULE:
-- NEVER write "Based on the shown image", "According to this image", "depicted above", or refer to any picture or slide number. Every question must be 100% self-contained text.
+${allowFigures
+  ? '- Only for notes marked [HAS FIGURE], you may refer to the attached figure (cropped to the diagram alone, without slide text). Do not test details only legible at full resolution, and NEVER refer to slides or slide numbers. For all other notes, NEVER refer to any image, figure, or slide.'
+  : '- NEVER write "Based on the shown image", "According to this image", "depicted above", or refer to any picture or slide number. Every question must be 100% self-contained text.'}
 
 ORDERED REFERENCE NOTES (${cardsBatch.length} items):
-${cardsBatch.map((c, idx) => `${idx + 1}. ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}${c.steps ? ' | Steps: ' + c.steps.join(' -> ') : ''}`).join('\n')}`;
+${cardsBatch.map((c, idx) => `${idx + 1}. ID:${c.id}${allowFigures && c._hasFig ? ' [HAS FIGURE]' : ''} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}${c.steps ? ' | Steps: ' + c.steps.join(' -> ') : ''}`).join('\n')}`;

@@ -159,7 +159,7 @@ async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct
     .sort((a, b) => parseInt(a.match(/\d+/)[0], 10) - parseInt(b.match(/\d+/)[0], 10));
   if (!slideFiles.length) throw new Error('ملف PowerPoint غير مدعوم');
 
-  const parser = new DOMParser(), slides = [], diagramJobs = [];
+  const parser = new DOMParser(), slides = [], candidateSlides = [];
   for (const sf of slideFiles) {
     const num = parseInt(sf.match(/\d+/)[0], 10);
     if (num < fromP || num > toP) continue;
@@ -171,39 +171,67 @@ async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct
       const nTxt = [...nXml.getElementsByTagName('a:t')].map(t => t.textContent).join(' ').replace(/\s+/g, ' ').trim();
       if (nTxt.length > 5) txt += (txt ? '\n[Notes]: ' : '') + nTxt;
     }
-    slides.push({ n: num, t: txt });
+
+    const mediaPaths = [];
     const relFile = zip.file(`ppt/slides/_rels/slide${num}.xml.rels`);
-    if (relFile && diagramJobs.length < MAX_OCR_PER_FILE) {
+    if (relFile) {
       const relStr = await relFile.async('string');
       const matches = [...relStr.matchAll(/Target="\.\.\/media\/([^"]+\.(?:png|jpg|jpeg|webp))"/gi)];
-      if (matches.length && (enableOcr || txt.length < IMG_THRESHOLD)) {
-        const mediaPath = 'ppt/media/' + matches[0][1];
-        if (zip.file(mediaPath)) diagramJobs.push({ num, mediaPath });
+      const seen = new Set();
+      for (const m of matches) {
+        const mp = 'ppt/media/' + m[1];
+        if (!seen.has(mp) && zip.file(mp)) {
+          seen.add(mp);
+          mediaPaths.push(mp);
+        }
       }
     }
-  }
-  let ocrCount = 0;
-  for (let k = 0; k < diagramJobs.length; k += 3) {
-    const batch = diagramJobs.slice(k, k + 3);
-    onProg(basePct + 5, `قراءة الرسومات (${k + 1}/${diagramJobs.length})...`);
-    await Promise.all(batch.map(async job => {
+
+    const hasFigure = mediaPaths.length > 0;
+    slides.push({ n: num, t: txt, hasFigure });
+
+    if (hasFigure && slideImgs && Object.keys(slideImgs).length < 80) {
       try {
-        const mediaBlob = await zip.file(job.mediaPath).async('blob');
-        if (slideImgs && Object.keys(slideImgs).length < 80) {
-          const thumb = await fileToThumbDataUrl(mediaBlob).catch(() => '');
-          if (thumb) slideImgs[`${lecId}_${job.num}`] = { full: thumb, crop: thumb, isRealSpotter: true };
-        }
-        const b64 = await fileToJpegBase64(mediaBlob, 1400, 0.75);
-        const ocrTxt = await ocrSlideSmart(b64, job.num, lecName);
-        if (ocrTxt && ocrTxt.length > 8) {
-          const target = slides.find(s => s.n === job.num);
-          if (target) target.t = (target.t ? target.t + '\n[Diagram]: ' : '') + ocrTxt;
-          ocrCount++;
-        }
+        const firstBlob = await zip.file(mediaPaths[0]).async('blob');
+        const thumb = await fileToThumbDataUrl(firstBlob).catch(() => '');
+        if (thumb) slideImgs[`${lecId}_${num}`] = { full: thumb, crop: thumb, isRealSpotter: true };
       } catch {}
+    }
+
+    if (hasFigure && (enableOcr || txt.length < IMG_THRESHOLD)) {
+      candidateSlides.push({ num, mediaPaths: mediaPaths.slice(0, 3) });
+    }
+  }
+
+  const figureSlides = slides.filter(s => s.hasFigure).length;
+  const toRead = candidateSlides.slice(0, MAX_OCR_PER_FILE);
+  const ocrSkipped = Math.max(0, figureSlides - toRead.length);
+  let ocrCount = 0, ocrFailed = 0, doneSlides = 0;
+
+  for (let k = 0; k < toRead.length; k += 3) {
+    const batch = toRead.slice(k, k + 3);
+    onProg(basePct + 5, `قراءة الرسومات (${doneSlides + 1}/${toRead.length} · إجمالي ${figureSlides}${ocrSkipped ? ` · تخطي ${ocrSkipped}` : ''})...`);
+    await Promise.all(batch.map(async job => {
+      const target = slides.find(s => s.n === job.num);
+      let slideGotText = false;
+      for (let idx = 0; idx < job.mediaPaths.length; idx++) {
+        try {
+          const mediaBlob = await zip.file(job.mediaPaths[idx]).async('blob');
+          const b64 = await fileToJpegBase64(mediaBlob, 1400, 0.75);
+          const ocrTxt = await ocrSlideSmart(b64, job.num, lecName);
+          if (ocrTxt && ocrTxt.length > 8 && target) {
+            target.t = (target.t ? target.t + '\n' : '') + `[Figure ${idx + 1}]: ${ocrTxt}`;
+            slideGotText = true;
+          }
+        } catch {
+          ocrFailed++;
+        }
+      }
+      if (slideGotText) ocrCount++;
+      doneSlides++;
     }));
   }
-  return { slides, ocrCount };
+  return { slides, ocrCount, figureSlides, ocrSkipped, ocrFailed };
 }
 
 function splitPlainText(rawText) {
@@ -299,12 +327,39 @@ function isRegionVisuallyRich(ctx, x, y, w, h) {
   } catch { return true; }
 }
 
-async function extractRealSpotterImage(page) {
+function extractPdfPageText(tc) {
+  const items = (tc?.items || []).filter(it => it && typeof it.str === 'string' && it.str.trim());
+  if (!items.length) return '';
+  const rows = [];
+  for (const it of items) {
+    const x = it.transform ? it.transform[4] : 0;
+    const y = it.transform ? it.transform[5] : 0;
+    const h = Math.abs(it.transform ? it.transform[3] : (it.height || 10)) || 10;
+    const w = it.width || (it.str.length * h * 0.5);
+    let row = rows.find(r => Math.abs(r.y - y) <= Math.max(3, Math.min(r.h, h) * 0.55));
+    if (!row) { row = { y, h, cells: [] }; rows.push(row); }
+    row.cells.push({ x, w, h, str: it.str.trim() });
+  }
+  rows.sort((a, b) => b.y - a.y);
+  return rows.map(r => {
+    r.cells.sort((a, b) => a.x - b.x);
+    let line = r.cells[0].str;
+    for (let i = 1; i < r.cells.length; i++) {
+      const prev = r.cells[i - 1], cur = r.cells[i];
+      const gap = cur.x - (prev.x + prev.w);
+      line += (gap > Math.max(12, prev.h * 1.4) ? ' | ' : ' ') + cur.str;
+    }
+    return line.trim();
+  }).filter(Boolean).join('\n');
+}
+
+async function detectPdfFigureBoxes(page) {
   try {
-    if (!window.pdfjsLib || !pdfjsLib.OPS) return null;
+    if (!window.pdfjsLib || !pdfjsLib.OPS) return { hasFigure: false, boxes: [] };
     const OPS = pdfjsLib.OPS;
     const opList = await page.getOperatorList();
     const vp = page.getViewport({ scale: 1.25 });
+    const pageArea = vp.width * vp.height;
     const stack = [];
     let ctm = [1, 0, 0, 1, 0, 0];
     const boxes = [];
@@ -327,53 +382,62 @@ async function extractRealSpotterImage(page) {
         const x2 = Math.min(vp.width, Math.max(...xs));
         const y2 = Math.min(vp.height, Math.max(...ys));
         const w = x2 - x1, h = y2 - y1;
-        // Filter out tiny icons/logos (<20% width or <16% height) and full-slide background templates (>94% both)
         const wRatio = w / vp.width, hRatio = h / vp.height;
+        const areaRatio = (w * h) / pageArea;
         const isFullBg = wRatio > 0.94 && hRatio > 0.94;
-        if (!isFullBg && wRatio >= 0.20 && hRatio >= 0.16 && w >= 110 && h >= 85) {
+        if (!isFullBg && areaRatio >= 0.08 && w >= 80 && h >= 60) {
           boxes.push({ x: x1, y: y1, w, h, area: w * h });
         }
       }
     }
 
-    if (!boxes.length) return null;
-    // Sort by area descending and pick the most prominent clinical/diagram figure
     boxes.sort((a, b) => b.area - a.area);
+    return { hasFigure: boxes.length > 0, boxes };
+  } catch {
+    return { hasFigure: false, boxes: [] };
+  }
+}
 
+async function extractRealSpotterImage(page, precomputedBoxes = null) {
+  try {
+    let boxes = Array.isArray(precomputedBoxes) ? precomputedBoxes : null;
+    if (!boxes) {
+      const det = await detectPdfFigureBoxes(page);
+      boxes = det.boxes;
+    }
+    if (!boxes || !boxes.length) return { hasFigure: false, crops: [] };
+
+    const vp = page.getViewport({ scale: 1.25 });
     const c = document.createElement('canvas');
     c.width = vp.width;
     c.height = vp.height;
     const ctx = c.getContext('2d', { willReadFrequently: true });
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
 
-    let chosen = null;
-    for (const b of boxes.slice(0, 3)) {
-      if (isRegionVisuallyRich(ctx, b.x, b.y, b.w, b.h)) {
-        chosen = b;
-        break;
-      }
+    const crops = [];
+    for (const b of boxes) {
+      if (crops.length >= 3) break;
+      if (!isRegionVisuallyRich(ctx, b.x, b.y, b.w, b.h)) continue;
+      const pad = 2;
+      const cx = Math.max(0, Math.floor(b.x + pad));
+      const cy = Math.max(0, Math.floor(b.y + pad));
+      const cw = Math.max(40, Math.floor(b.w - pad * 2));
+      const ch = Math.max(40, Math.floor(b.h - pad * 2));
+
+      const outC = document.createElement('canvas');
+            const maxDim = 760;
+      const scaleOut = Math.min(1, maxDim / Math.max(cw, ch));
+      outC.width = Math.round(cw * scaleOut);
+      outC.height = Math.round(ch * scaleOut);
+      outC.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, outC.width, outC.height);
+      const cropUrl = outC.toDataURL('image/jpeg', 0.72);
+      outC.width = 0; outC.height = 0;
+      crops.push({ crop: cropUrl, b64: cropUrl.split(',')[1] });
     }
-    if (!chosen) { c.width = 0; c.height = 0; return null; }
-
-    // Crop ONLY the exact embedded image region (with small 2px inset)
-    const pad = 2;
-    const cx = Math.max(0, Math.floor(chosen.x + pad));
-    const cy = Math.max(0, Math.floor(chosen.y + pad));
-    const cw = Math.max(40, Math.floor(chosen.w - pad * 2));
-    const ch = Math.max(40, Math.floor(chosen.h - pad * 2));
-
-    const outC = document.createElement('canvas');
-    const maxDim = 760;
-    const scaleOut = Math.min(1, maxDim / Math.max(cw, ch));
-    outC.width = Math.round(cw * scaleOut);
-    outC.height = Math.round(ch * scaleOut);
-    outC.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, outC.width, outC.height);
-    const cropUrl = outC.toDataURL('image/jpeg', 0.72);
-    outC.width = 0; outC.height = 0;
     c.width = 0; c.height = 0;
-    return { crop: cropUrl, isRealSpotter: true };
+    return { hasFigure: crops.length > 0, crops };
   } catch {
-    return null;
+    return { hasFigure: false, crops: [] };
   }
 }
 
@@ -442,6 +506,9 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
   // Step 1: Collect slides across all sources (up to 200) while preserving exact lecture & slide identity
   const unifiedSlides = [];
+  const figureOnlyFallbackNotes = [];
+  const ocrStats = { figureSlides: 0, ocrRead: 0, ocrSkipped: 0, ocrFailed: 0 };
+
   for (let f = 0; f < sources.length; f++) {
     if (budget <= 0) break;
     const src = sources[f], lecId = 'L' + (f + 1), lecName = src.name, lecIdx = f + 1;
@@ -460,37 +527,71 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
       const realFrom = Math.min(fromP, pdf.numPages), realTo = Math.min(toP, pdf.numPages, realFrom + budget - 1);
       take = Math.max(0, realTo - realFrom + 1); budget -= take;
-      const imgPages = [];
+
+      const ocrJobs = [];
+      let lecFigureSlides = 0;
       for (let i = realFrom; i <= realTo; i += 8) {
         const batchNums = [];
         for (let j = i; j < i + 8 && j <= realTo; j++) batchNums.push(j);
         const batchRes = await Promise.all(batchNums.map(async pNum => {
           const page = await pdf.getPage(pNum);
-          const tc = await page.getTextContent();
-          const txt = tc.items.map(x => x.str).join(' ').replace(/\s+/g, ' ').trim();
-          return { n: pNum, t: txt, page };
+          const [tc, det] = await Promise.all([page.getTextContent(), detectPdfFigureBoxes(page)]);
+          return { n: pNum, t: extractPdfPageText(tc), page, hasFigure: det.hasFigure, boxes: det.boxes };
         }));
         for (const item of batchRes) {
-          slides.push({ n: item.n, t: item.t });
-          if (item.t.length < IMG_THRESHOLD) imgPages.push({ i: item.n, page: item.page, txt: item.t });
-
+          slides.push({ n: item.n, t: item.t, hasFigure: item.hasFigure });
+          if (item.hasFigure) {
+            lecFigureSlides++;
+            if (enableOcr || item.t.length < IMG_THRESHOLD) {
+              ocrJobs.push({ n: item.n, page: item.page, boxes: item.boxes, fullPageFallback: false });
+            }
+          } else if (item.t.length < IMG_THRESHOLD) {
+            ocrJobs.push({ n: item.n, page: item.page, boxes: [], fullPageFallback: true });
+          }
         }
       }
-      if (imgPages.length) { // Auto-OCR any image/table slide with <45 chars so no slide is ever dropped
-        const maxOcr = Math.min(imgPages.length, MAX_OCR_PER_FILE);
-        for (let k = 0; k < maxOcr; k += 3) {
-          const batch = imgPages.slice(k, Math.min(maxOcr, k + 3));
-          onProg(basePct + 5, `قراءة الرسومات (${k + 1}/${maxOcr})...`);
-          await Promise.all(batch.map(async ({ i, page, txt }) => {
-            const ocrTxt = await ocrSlideSmart(await renderPageJpeg(page), i, lecName);
-            if (ocrTxt && ocrTxt.length > 8) { slides.find(s => s.n === i).t = (txt ? txt + ' ' : '') + ocrTxt; ocrCount++; }
-          }));
-        }
+
+      const toRead = ocrJobs.slice(0, MAX_OCR_PER_FILE);
+      const lecSkipped = Math.max(0, ocrJobs.length - toRead.length) + (!enableOcr ? Math.max(0, lecFigureSlides - ocrJobs.filter(j => !j.fullPageFallback).length) : 0);
+      ocrStats.figureSlides += lecFigureSlides;
+      ocrStats.ocrSkipped += lecSkipped;
+
+      let doneOcr = 0;
+      for (let k = 0; k < toRead.length; k += 3) {
+        const batch = toRead.slice(k, k + 3);
+        onProg(basePct + 5, `قراءة الرسومات (${doneOcr + 1}/${toRead.length} · إجمالي ${lecFigureSlides}${lecSkipped ? ` · تخطي ${lecSkipped}` : ''})...`);
+        await Promise.all(batch.map(async job => {
+          const target = slides.find(s => s.n === job.n);
+          let gotText = false;
+          if (job.fullPageFallback) {
+            try {
+              const ocrTxt = await ocrSlideSmart(await renderPageJpeg(job.page), job.n, lecName);
+              if (ocrTxt && ocrTxt.length > 8 && target) { target.t = (target.t ? target.t + '\n' : '') + ocrTxt; gotText = true; }
+            } catch { ocrStats.ocrFailed++; }
+          } else {
+            const { crops } = await extractRealSpotterImage(job.page, job.boxes);
+            if (crops[0]?.crop && Object.keys(slideImgs).length < 80) {
+              slideImgs[`${lecId}_${job.n}`] = { full: crops[0].crop, crop: crops[0].crop, isRealSpotter: true };
+            }
+            for (let cIdx = 0; cIdx < crops.length; cIdx++) {
+              try {
+                const ocrTxt = await ocrSlideSmart(crops[cIdx].b64, job.n, lecName);
+                if (ocrTxt && ocrTxt.length > 8 && target) { target.t = (target.t ? target.t + '\n' : '') + `[Figure ${cIdx + 1}]: ${ocrTxt}`; gotText = true; }
+              } catch { ocrStats.ocrFailed++; }
+            }
+          }
+          if (gotText) { ocrCount++; ocrStats.ocrRead++; }
+          doneOcr++;
+        }));
       }
     } else if (src.kind === 'pptx') {
       const buf = await src.file.arrayBuffer(); hash = fastHash(src.file.name, buf);
       const res = await readPptxFile(buf, lecName, fromP, Math.min(toP, fromP + budget - 1), enableOcr, onProg, basePct, slideImgs, lecId);
       slides = res.slides; take = slides.length; budget -= take; ocrCount = res.ocrCount;
+      ocrStats.figureSlides += res.figureSlides;
+      ocrStats.ocrRead += res.ocrCount;
+      ocrStats.ocrSkipped += res.ocrSkipped;
+      ocrStats.ocrFailed += res.ocrFailed;
     } else if (src.kind === 'docx') {
       const buf = await src.file.arrayBuffer(); hash = fastHash(src.file.name, buf);
       slides = (await readDocxFile(buf)).slice(fromP - 1, toP).slice(0, budget); take = slides.length; budget -= take;
@@ -500,19 +601,23 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     } else if (src.kind === 'images') {
       const imgs = src.files.slice(fromP - 1, toP).slice(0, budget); take = imgs.length; budget -= take;
       hash = 'imgs_' + imgs.map(x => x.name + x.size).join('_').slice(0, 60);
+      ocrStats.figureSlides += take;
       for (let k = 0; k < take; k += 3) {
         const batch = imgs.slice(k, Math.min(take, k + 3));
         onProg(basePct + 5, `قراءة الصور (${k + 1}/${take})...`);
         const resBatch = await Promise.all(batch.map(async (imgFile, idx) => {
           const pNum = fromP + k + idx;
-          const [ocrTxt, thumb] = await Promise.all([
-            ocrSlideSmart(await fileToJpegBase64(imgFile), pNum, lecName).catch(() => ''),
-            Object.keys(slideImgs).length < 80 ? fileToThumbDataUrl(imgFile) : Promise.resolve('')
-          ]);
+          let ocrTxt = '';
+          const thumb = Object.keys(slideImgs).length < 80 ? await fileToThumbDataUrl(imgFile) : '';
           if (thumb) slideImgs[`${lecId}_${pNum}`] = { full: thumb, crop: thumb, isRealSpotter: true };
-          return { n: pNum, t: ocrTxt || '' };
+          try {
+            ocrTxt = await ocrSlideSmart(await fileToJpegBase64(imgFile), pNum, lecName);
+          } catch {
+            ocrStats.ocrFailed++;
+          }
+          return { n: pNum, t: ocrTxt || '', hasFigure: true };
         }));
-        resBatch.forEach(s => { slides.push(s); if (s.t.length > 8) ocrCount++; });
+        resBatch.forEach(s => { slides.push(s); if (s.t.length > 8) { ocrCount++; ocrStats.ocrRead++; } });
       }
     } else if (src.kind === 'pasted') {
       hash = 'paste_' + fastHash('pasted', new TextEncoder().encode(src.text).buffer);
@@ -520,7 +625,23 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     }
 
     const valid = slides.filter(s => s.t.length >= 18).map(s => ({ n: s.n, t: s.t.slice(0, 2800) }));
-    if (!valid.length) throw new Error(`لم نجد نصاً مقروءاً في "${lecName}".`);
+    const figureOnly = slides.filter(s => s.t.length < 18 && s.hasFigure);
+    figureOnly.forEach(s => {
+      figureOnlyFallbackNotes.push({
+        slide: s.n,
+        topic: lecName,
+        cat: 'def',
+        title: 'شكل توضيحي — افتح السلايد',
+        en: s.t || 'Visual figure slide',
+        ar: 'شكل توضيحي — افتح السلايد لمراجعة التفاصيل البصرية.',
+        hi: false,
+        lecId,
+        lecName,
+        lecIdx
+      });
+    });
+
+    if (!valid.length && !figureOnly.length) throw new Error(`لم نجد نصاً مقروءاً في "${lecName}".`);
 
     valid.forEach(s => {
       rawSlides[`${lecId}_${s.n}`] = s.t;
@@ -649,6 +770,12 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     });
   }
 
+  figureOnlyFallbackNotes.forEach(it => {
+    const noteObj = { ...it, id: `${it.lecId}-n-${globalNoteIdx++}`, lec: it.lecId, seq: globalNoteIdx };
+    kb.notes.push(noteObj);
+    kb.defs.push({ ...noteObj, term: noteObj.title });
+  });
+
   const summaries = [
     ...kb.defs.map(d => `[${d.lec} S${d.slide}] ${d.term}: ${d.en}`),
     ...kb.causes.map(c => `[${c.lec} S${c.slide}] ${c.title}: ${c.en}`),
@@ -665,7 +792,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   }
   onProg(100, 'خطة المذاكرة جاهزة!');
   const title = sources.length === 1 ? sources[0].name : `${sources[0].name} (+${sources.length - 1})`;
-  return { title, lectures, rawSlides, slideImgs, pdfBinKeys, kb, cards: buildUnifiedCards(kb) };
+  return { title, lectures, rawSlides, slideImgs, pdfBinKeys, kb, cards: buildUnifiedCards(kb), ocrStats };
 }
 
 /* ==================== PDF EXPORT ==================== */
