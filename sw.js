@@ -1,4 +1,4 @@
-const CACHE = 'my-exam-pro-v49';
+const CACHE = 'my-exam-pro-v50';
 const ASSETS = [
   './',
   './index.html',
