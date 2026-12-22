@@ -382,44 +382,92 @@ TECHNICAL SLIDES:
 ${slides.map(s => `--- Slide ${s.n} ---
 ${s.t}`).join('\n')}`;
 
-const PROMPT_SMART_COMPS = (allSummaries) => `Create 3 to 6 HIGH-VALUE comparisons between major concepts in the uploaded lecture(s).
+const PROMPT_EXAM_TRICKS = (allSummaries) => `Generate 6 to 10 HIGH-YIELD EXAM TRICKS & TRAPS (تريكات الامتحان) from the syllabus below for a medical/physiotherapy student preparing for exams.
 CRITICAL RULES:
-- "purpose": Write 1-2 clear Egyptian Arabic sentences explaining WHY we compare these two topics and what the student should notice.
-- Every cell in "rows" MUST include the English medical point PLUS a short clear Egyptian Arabic explanation in parentheses so the student understands every row without translating!
-- "tip": A clear Egyptian Arabic takeaway to distinguish them easily in exams.
+- Focus on the most common exam traps, easily confused concepts, key numbers/timelines, or "if the question says X -> answer is Y, do NOT confuse with Z".
+- Keep each trick crisp, punchy, and scannable on mobile.
+- Keep ALL English medical/scientific terms cleanly in English letters without unnecessary parentheses.
+- NEVER output markdown symbols (*, #, backticks).
 - Return JSON ONLY:
 {
-  "comps": [{
-    "lec": "COMP", "slide": 9999, "title": "Topic A vs Topic B", "colA": "Topic A", "colB": "Topic B",
-    "purpose": "ليه بنقارن بينهم وإيه الفرق الجوهري بالمصري",
-    "rows": [{"f":"وجه المقارنة","a":"English point (شرح عربي سريع)","b":"English point (شرح عربي سريع)"}],
-    "tip": "الفرق السريع اللي يثبّت المقارنة في الامتحان"
+  "tricks": [{
+    "title": "Short English Trap / Concept Name",
+    "cue": "لو السؤال قالك كذا... (صياغة الفخ في الامتحان)",
+    "answer": "الإجابة الصح والسبب في سطر واضح",
+    "dontConfuse": "متتلخبطش بينها وبين كذا لأن الفرق هو..."
   }]
 }
 
 SYLLABUS:
-${allSummaries.slice(0, 110).join('\n')}`;
+${allSummaries.slice(0, 120).join('\n')}`;
 
-const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false, difficulty = 'medium') => `Generate ${count} high-quality English medical exam questions strictly from the reference notes below.
-Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : qType === 'cases' ? 'MCQ ONLY (4 options) framed as short clinical scenarios / applied cases' : '75% MCQ (4 options) and 25% True/False'}.
-${isMaster ? (difficulty === 'hard'
-  ? 'DIFFICULTY: HARD UNIVERSITY EXAM (Professor Level). Write challenging clinical vignettes, mechanism-linking questions, and subtle differential comparisons. Cover as many DIFFERENT notes as possible.'
-  : 'DIFFICULTY: STANDARD UNIVERSITY EXAM. Test solid conceptual understanding and clinical application across as many DIFFERENT notes as possible.') : 'Test real understanding and clinical/conceptual reasoning, NOT naive copy-paste matching.'}
+function buildExamBlueprint(count, difficulty = 'mix', qType = 'mix') {
+  // 1. Exact Difficulty Quotas
+  let easyN = 0, medN = 0, hardN = 0;
+  if (difficulty === 'easy') { easyN = count; }
+  else if (difficulty === 'medium') { medN = count; }
+  else if (difficulty === 'hard') { hardN = count; }
+  else {
+    // 'mix' = Real University Final Exam Curve (25% Easy, 45% Medium, 30% Hard)
+    easyN = Math.max(1, Math.round(count * 0.25));
+    hardN = Math.max(1, Math.round(count * 0.30));
+    medN = Math.max(1, count - easyN - hardN);
+  }
 
-STRICT ANTI-GUESSING RULES (CRITICAL):
-- OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and same grammatical structure! NEVER make the correct answer noticeably longer or more detailed than the 3 distractors.
-- ANTI-OBVIOUS DISTRACTORS: NEVER use giveaway qualifiers like "Minor", "Mild", "Superficial", "Simple", or "Rare" in wrong options when the question asks for "most complex", "severe", or "deep". All 4 options MUST sound equally serious, technical, and medically plausible.
-- Do NOT put "A)", "B)", "C)", "D)" prefixes inside the "o" array.
-- Keep ALL English medical terms in English inside "why" and "qMeaning".
+  // 2. Exact Format Quotas
+  let matchN = 0, tfN = 0, mcqN = count;
+  if (qType === 'match_mix' || qType === 'mix') {
+    matchN = count >= 10 ? Math.min(4, Math.max(2, Math.round(count * 0.15))) : (count >= 6 ? 1 : 0);
+    tfN = Math.max(1, Math.round(count * 0.18));
+    mcqN = Math.max(1, count - matchN - tfN);
+  } else if (qType === 'match_only') {
+    matchN = count; mcqN = 0; tfN = 0;
+  } else if (qType === 'tf') {
+    tfN = count; mcqN = 0; matchN = 0;
+  } else if (qType === 'mcq' || qType === 'cases') {
+    mcqN = count; tfN = 0; matchN = 0;
+  }
+
+  return { easyN, medN, hardN, mcqN, tfN, matchN };
+}
+
+const PROMPT_GEN_QS = (cardsSubset, count, qType = 'mix', isMaster = false, difficulty = 'mix') => {
+  const bp = buildExamBlueprint(count, difficulty, qType);
+  return `You are a senior university professor writing a high-standard, methodologically structured Medical/Physiotherapy Final Exam.
+Generate EXACTLY ${count} questions strictly from the reference notes below.
+
+=== 1. MANDATORY DIFFICULTY BLUEPRINT (FOLLOW EXACT COUNTS) ===
+Tag EVERY question with "diff": "easy" | "medium" | "hard" matching these exact cognitive criteria:
+- EASY (${bp.easyN} questions, "diff":"easy"): Direct recall of core definitions, primary anatomical structures, normal values, or fundamental facts. Still smart & clinically relevant (NEVER trivial).
+- MEDIUM (${bp.medN} questions, "diff":"medium"): Conceptual understanding, mechanism/cause-effect reasoning, comparing two conditions, or direct clinical application.
+- HARD (${bp.hardN} questions, "diff":"hard"): Professor-level multi-step clinical vignettes, subtle differential diagnosis, "All of the following EXCEPT..." / "LEAST likely", or linking two mechanisms together.
+
+=== 2. MANDATORY QUESTION FORMAT QUOTAS ===
+- MCQ (${bp.mcqN} questions, "k":"mcq"): 4 options in "o", 0-based index in "a". ${qType === 'cases' ? 'Frame ALL MCQs as realistic short clinical case vignettes.' : 'Include a smart mix of single-best-answer, clinical scenarios, and EXCEPT questions.'}
+- True/False (${bp.tfN} questions, "k":"tf"): Conceptual medical statements testing common misconceptions ("a": true or false).
+- Matching (${bp.matchN} questions, "k":"match"): Real university-style matching!
+  - "q": Short English instruction (e.g., "Match each burn depth with its characteristic clinical finding:").
+  - "colA": Array of 3 short English items/prompts (numbered 1, 2, 3).
+  - "colB": Array of 4 short English choices (lettered A, B, C, D — 3 correct matches + 1 plausible distractor!).
+  - "a": Array of 3 exact 0-based indices into "colB" corresponding to colA[0], colA[1], colA[2] (all 3 indices must be distinct!).
+
+=== 3. STRICT ANTI-DUMB-QUESTION & ANTI-GUESSING RULES ===
+- NO STUPID QUESTIONS: NEVER ask about lecture titles, slide numbers, author names, or obvious tautologies where the answer word is already inside the question stem.
+- OPTION LENGTH PARITY: All 4 MCQ options MUST be roughly the SAME length and grammatical form. NEVER make the correct answer noticeably longer than distractors.
+- PLAUSIBLE DISTRACTORS: Every wrong option must be a real, serious medical term/concept from the syllabus — never silly or obviously weak words.
+- NO PREFIXES: Never put "A)", "B)", "1.", etc. inside "o", "colA", or "colB".
+- SELF-CONTAINED TEXT ONLY: NEVER write "According to the shown image", "Based on this figure", or refer to any picture or slide.
+- Keep ALL English medical terms in English letters inside "why" and "qMeaning".
 
 Return JSON ONLY:
-{"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
-
-VISUAL SPOTTER RULE:
-- If a note is marked [HAS_SLIDE_IMAGE], the student WILL SEE the slide's clinical photo / anatomy diagram / histology / experiment image above the question. Write a real practical SPOTTER question referring to the shown image (asking for the deformity/structure name, mechanism, or clinical feature) without revealing the answer in the question.
+{"qs":[
+  {"cardId":"exact ID","diff":"easy"|"medium"|"hard","k":"mcq","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"معنى السؤال بالمصري"},
+  {"cardId":"exact ID","diff":"medium","k":"match","q":"Match each item in Column A with the correct option in Column B:","colA":["Item 1","Item 2","Item 3"],"colB":["Choice A","Choice B","Choice C","Choice D"],"a":[2,0,1],"why":"شرح مصري سريع لكل توصيلة صح"}
+]}
 
 REFERENCE NOTES:
-${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}]${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]) ? ' [HAS_SLIDE_IMAGE]' : ''} ${c.title}: ${c.en}`).join('\n')}`;
+${cardsSubset.map(c => `ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}`).join('\n')}`;
+};
 
 const PROMPT_GEN_SEQ_QS = (cardsBatch, qType = 'mix') => `Generate EXACTLY ${cardsBatch.length} high-quality English medical exam questions — ONE question for EACH reference note below, in the EXACT SAME ORDER (Note 1 -> Question 1, Note 2 -> Question 2, ..., Note ${cardsBatch.length} -> Question ${cardsBatch.length}).
 Allowed types: ${qType === 'mcq' ? 'MCQ ONLY (4 options)' : qType === 'tf' ? 'True/False ONLY' : '80% MCQ (4 options) and 20% True/False'}.
@@ -436,9 +484,8 @@ CRITICAL SEQUENTIAL RULES:
 Return JSON ONLY:
 {"qs":[{"cardId":"exact ID","k":"mcq"|"tf","q":"English question","o":["opt1","opt2","opt3","opt4"],"a":0,"why":"شرح مصري واضح ليه الإجابة دي صح والباقي غلط","qMeaning":"شرح معنى السؤال بالمصري من غير حرق الإجابة"}]}
 
-VISUAL SPOTTER RULE:
-- If a note is marked [HAS_SLIDE_IMAGE], the student WILL SEE the slide's clinical photo / anatomy diagram / histology / experiment image above the question (with bottom caption hidden).
-- For [HAS_SLIDE_IMAGE] notes, write a real practical SPOTTER question referring to the shown image (e.g., "Based on the shown image, which deformity / anatomical structure / histological feature / mechanism is depicted, and what is its key clinical characteristic?") — NEVER give away the answer name inside the question text!
+IMPORTANT RULE:
+- NEVER write "Based on the shown image", "According to this image", "depicted above", or refer to any picture or slide number. Every question must be 100% self-contained text.
 
 ORDERED REFERENCE NOTES (${cardsBatch.length} items):
-${cardsBatch.map((c, idx) => `${idx + 1}. ID:${c.id} | [${c.lecName} S${c.slide}]${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]) ? ' [HAS_SLIDE_IMAGE]' : ''} ${c.title}: ${c.en}${c.steps ? ' | Steps: ' + c.steps.join(' -> ') : ''}`).join('\n')}`;
+${cardsBatch.map((c, idx) => `${idx + 1}. ID:${c.id} | [${c.lecName} S${c.slide}] ${c.title}: ${c.en}${c.steps ? ' | Steps: ' + c.steps.join(' -> ') : ''}`).join('\n')}`;

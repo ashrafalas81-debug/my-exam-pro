@@ -23,7 +23,6 @@ function viewUpload() {
       <div style="margin-top:8px">
         <textarea id="pasteTxt" placeholder="الصق هنا أي ملخص أو أسئلة امتحان سابق..."></textarea>
         <label class="chk-row"><input type="checkbox" id="chkExam"><span><b>وضع الامتحان السابق:</b> تحويل الأسئلة لكروت شرح وإجابة</span></label>
-        <label class="chk-row"><input type="checkbox" id="chkOcr"><span>تفعيل قراءة الرسومات والجداول المصورة</span></label>
         <label class="chk-row"><input type="checkbox" id="chkFresh"><span>إعادة التجهيز من البداية</span></label>
       </div>
     </details>
@@ -62,11 +61,15 @@ function viewUpload() {
         <div class="src-range-clean">
           <div class="rng-field">
             <span>من</span>
+            <button type="button" class="rng-step" data-step="${s.id}:from:-1">−</button>
             <input type="number" min="1" max="${s.total}" value="${s.from}" data-src-from="${s.id}" inputmode="numeric">
+            <button type="button" class="rng-step" data-step="${s.id}:from:1">+</button>
           </div>
           <div class="rng-field">
             <span>إلى</span>
+            <button type="button" class="rng-step" data-step="${s.id}:to:-1">−</button>
             <input type="number" min="1" max="${s.total}" value="${s.to}" data-src-to="${s.id}" inputmode="numeric">
+            <button type="button" class="rng-step" data-step="${s.id}:to:1">+</button>
           </div>
           <div class="rng-pill">${cnt} ص</div>
         </div>
@@ -84,6 +87,18 @@ function viewUpload() {
 
     listEl.querySelectorAll('[data-rm-src]').forEach(b => b.onclick = () => {
       pendingSources = pendingSources.filter(x => x.id !== b.dataset.rmSrc); renderBasket();
+    });
+    listEl.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
+      const [id, field, delta] = b.dataset.step.split(':');
+      const s = pendingSources.find(x => x.id === id);
+      if (!s) return;
+      if (field === 'from') {
+        s.from = Math.max(1, Math.min(s.total, s.from + (+delta)));
+        if (s.to < s.from) s.to = s.from;
+      } else {
+        s.to = Math.max(s.from, Math.min(s.total, s.to + (+delta)));
+      }
+      renderBasket();
     });
     listEl.querySelectorAll('[data-src-from]').forEach(inp => inp.onchange = () => {
       const s = pendingSources.find(x => x.id === inp.dataset.srcFrom);
@@ -138,12 +153,12 @@ function viewUpload() {
     try {
       const studyPref = { pace: 'normal', status: 'fresh', focusLec: 'all' };
       S.studyPref = studyPref;
-      const res = await runEngineering(pendingSources, pastedVal, $('#chkOcr')?.checked, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg, studyPref);
-      S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.slideImgs = res.slideImgs || {}; S.kb = res.kb; S.cards = res.cards;
+      const res = await runEngineering(pendingSources, pastedVal, false, $('#chkFresh')?.checked, $('#chkExam')?.checked, onProg, studyPref);
+      S.lectures = res.lectures; S.rawSlides = res.rawSlides || {}; S.slideImgs = res.slideImgs || {}; S.pdfBinKeys = res.pdfBinKeys || {}; S.kb = res.kb; S.cards = res.cards;
       S.groupDone = {}; S.flaggedIds = []; S.wrongIds = []; S.examHistory = []; S.coveredIds = [];
       S.savedGroup = null; S.savedQuiz = null; S.view = 'hub';
       pendingSources = []; activeGroup = null; activeQuiz = null; prefetchedChecks = {};
-      addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, slideImgs: S.slideImgs, studyPref: S.studyPref, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], examHistory: [], coveredIds: [] });
+      addWorkspace(res.title, { lectures: S.lectures, rawSlides: S.rawSlides, slideImgs: S.slideImgs, pdfBinKeys: S.pdfBinKeys, studyPref: S.studyPref, kb: S.kb, cards: S.cards, groupDone: {}, flaggedIds: [], wrongIds: [], examHistory: [], coveredIds: [] });
       setTimeout(render, 350);
     } catch (e) {
       $('#procCard').classList.add('hide');
@@ -186,12 +201,12 @@ function viewHub() {
       const gCnt = getGroupCount(S.cards.length);
       const doneG = Object.keys(S.groupDone).filter(k => +k < gCnt).length;
       const donePct = gCnt ? Math.round((doneG / gCnt) * 100) : 0;
-      const visCnt = S.cards.filter(c => S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]).length;
+      const lecCnt = S.lectures.length;
       return `
       <div class="hub-stats">
         <div class="hub-stat accent"><small>إجمالي النقاط</small><b>${S.cards.length}</b></div>
         <div class="hub-stat"><small>إنجاز المذاكرة</small><b>${donePct}%</b></div>
-        <div class="hub-stat"><small>صور Spotter</small><b>${visCnt}</b></div>
+        <div class="hub-stat"><small>المصادر</small><b>${lecCnt}</b></div>
         <div class="hub-stat ${S.wrongIds.length ? 'warn' : ''}"><small>نقاط للمراجعة</small><b>${S.wrongIds.length}</b></div>
       </div>`;
     })()}
@@ -215,7 +230,14 @@ function viewHub() {
         <div class="mode-ic">${IC.trophy('xl')}</div>
         <b>الامتحان الحقيقي</b>
         <small>اختبار تقييمي جاد بتايمر عد تنازلي بدون تلميحات</small>
-        <span class="mode-tag">مستوى صعوبة · Spotter · تقرير ضعف</span>
+        <span class="mode-tag">مستوى صعوبة · تايمر · تقرير ضعف</span>
+      </button>
+
+      <button class="mode-tile exam-pts" id="goExamPoints">
+        <div class="mode-ic">${IC.bolt('xl')}</div>
+        <b>نقاط الامتحان</b>
+        <small>شفرة السؤال + تريكات الدكاترة + افصل المتشابهات بفهم سريع</small>
+        <span class="mode-tag">موزعة على ${getGroupCount(S.cards.length)} أجزاء</span>
       </button>
     </div>
   </div>`;
@@ -225,6 +247,8 @@ function viewHub() {
   $('#goStudy').onclick = () => goView('rev_groups');
   $('#goTrain').onclick = () => goView('train_setup');
   $('#goExams').onclick = () => goView('exams_list');
+  $('#goExamPoints').onclick = () => goView('exam_points');
+
 
   if ($('#btnResQ')) {
     $('#btnResQ').onclick = () => {
@@ -250,7 +274,7 @@ function viewHub() {
 function viewRevGroups() {
   const gCount = getGroupCount(S.cards.length);
   const doneCount = Object.keys(S.groupDone).filter(k => +k < gCount).length;
-  const compCards = getCompCards(S.kb);
+  const trickCards = getTrickCards(S.kb);
 
   $('#app').innerHTML = `
   <div class="anim-in">
@@ -280,14 +304,22 @@ function viewRevGroups() {
       </div>`;
     }).join('')}
 
-    ${compCards.length ? `
-      <div class="group-card" style="border-color:var(--pri-b)">
+    ${trickCards.length ? `
+      <div class="group-card" style="border-color:var(--yel-b);background:var(--yel-s)">
         <div>
-          <div class="flex"><b>المقارنات الشاملة</b> <span class="badge pri">${compCards.length} مقارنات</span></div>
-          <div class="mut">مراجعة نهائية بعد فهم الأجزاء — كل مقارنة مشروحة بالعربي والإنجليزي</div>
+          <div class="flex"><b>تريكات وفخاخ الامتحان</b> <span class="badge hi">${trickCards.length} تريكات</span></div>
+          <div class="mut">أهم النقط اللي الدكاترة بيلعبوا عليها في الامتحان — خد بالك لو قالك كذا!</div>
         </div>
-        <button class="btn sm soft" id="openComps"><span>فتح المقارنات</span> ${IC.arrowL('sm')}</button>
+        <button class="btn sm" id="openTricks" style="background:var(--yel);color:#fff"><span>افتح التريكات</span> ${IC.arrowL('sm')}</button>
       </div>` : ''}
+
+    <div class="group-card">
+      <div>
+        <div class="flex"><b>ملزمة المراجعة الكاملة (PDF)</b></div>
+        <div class="mut">تصدير الشرح بالكامل + تريكات الامتحان في ملف PDF مرتب للطباعة</div>
+      </div>
+      <button class="btn sm soft" id="btnRevExportPdf">${IC.pdf('sm')} <span>تصدير PDF</span></button>
+    </div>
 
     ${S.wrongIds.length ? `<div class="card" style="border-color:var(--red-b)"><div class="between"><b class="flex" style="color:var(--red)">${IC.alert('sm')} <span>نقاط أخطأت فيها (${S.wrongIds.length})</span></b><button class="btn sm red" id="openWrong">راجع أخطائي</button></div></div>` : ''}
     ${S.flaggedIds.length ? `<div class="card"><div class="between"><b class="flex">${IC.star('sm')} <span>كروت معلّمة (${S.flaggedIds.length})</span></b><button class="btn sm soft" id="openFlagged">مراجعة الآن</button></div></div>` : ''}
@@ -300,11 +332,13 @@ function viewRevGroups() {
     activeGroup = { gIdx, cards: getSliceDynamic(S.cards, gIdx, gCount), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
     saveState(true); render();
   });
-  const oc = $('#openComps');
-  if (oc) oc.onclick = () => {
-    activeGroup = { gIdx: -3, cards: compCards, idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+  const ot = $('#openTricks');
+  if (ot) ot.onclick = () => {
+    activeGroup = { gIdx: -3, cards: trickCards, idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
     saveState(true); render();
   };
+  const rep = $('#btnRevExportPdf');
+  if (rep) rep.onclick = exportPDF;
   const ow = $('#openWrong');
   if (ow) ow.onclick = () => {
     activeGroup = { gIdx: -2, cards: S.cards.filter(c => S.wrongIds.includes(c.id)), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
@@ -318,46 +352,75 @@ function viewRevGroups() {
 }
 
 /* ==================== VIEW 5: ISOLATED CATEGORY SHELVES ==================== */
-function renderColorCard(c) {
-  const breadcrumb = c.compObj
-    ? 'مراجعة المقارنات الشاملة'
-    : `${esc(c.lecName)}${c.topic ? ' ← ' + esc(c.topic) : ''}${c.slide ? ' · Slide ' + c.slide : ''}`;
+function renderColorCard(c, animate = false) {
+  const isSpecial = !!(c.compObj || c.trickObj);
+  const breadcrumb = c.trickObj
+    ? 'تريكات وفخاخ الامتحان'
+    : (c.compObj ? 'مراجعة المقارنات الشاملة' : `${esc(c.lecName)}${c.topic ? ' ← ' + esc(c.topic) : ''}${c.slide ? ' · Slide ' + c.slide : ''}`);
+
+  const hasPdfBin = !isSpecial && S.pdfBinKeys && S.pdfBinKeys[c.lec];
+  const fallbackImg = (!isSpecial && S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`])
+    ? (S.slideImgs[`${c.lec}_${c.slide}`].full || S.slideImgs[`${c.lec}_${c.slide}`].crop || '')
+    : '';
+  const hasVisualHeader = !isSpecial && (hasPdfBin || !!fallbackImg);
+
+  const slideMediaHtml = hasVisualHeader ? (
+    hasPdfBin
+      ? `<div class="live-slide-slot loading" data-lec="${esc(c.lec)}" data-slide="${c.slide}" data-fallback="${esc(fallbackImg)}">
+           <div class="live-slide-bar"><span>السلايد الأصلية · Slide ${c.slide}</span><span class="live-slide-zoom-hint">جاري التحميل...</span></div>
+           <div class="live-slide-skel"></div>
+         </div>`
+      : `<div class="live-slide-slot">
+           <div class="live-slide-bar"><span>صورة السلايد · Slide ${c.slide}</span><span class="live-slide-zoom-hint">اضغط للتكبير 🔍</span></div>
+           <img src="${fallbackImg}" alt="Slide ${c.slide}" loading="lazy">
+         </div>`
+  ) : '';
 
   return `
-  <div class="ccard t-${c.cat} anim-in">
+  <div class="ccard t-${c.cat}${animate ? ' anim-in' : ''}" data-card-id="${c.id}">
     <div>
-      <div class="between" style="margin-bottom:6px">
+      <div class="between" style="margin-bottom:8px">
         <span class="mut" style="font-size:12px;font-weight:700">${breadcrumb}</span>
         ${c.hi ? '<span class="badge hi">مهم للامتحان</span>' : `<span class="badge pri">${esc(c.type)}</span>`}
       </div>
       <div class="k-term">${esc(c.title)}</div>
-      ${c.compObj ? `
+      ${c.trickObj ? `
+        <div class="trick-card-box">
+          <div class="trick-row cue"><span class="trick-lbl">خد بالك لو السؤال قالك:</span><div>${fmtAr(c.trickObj.cue)}</div></div>
+          <div class="trick-row ans"><span class="trick-lbl">الإجابة الصح:</span><div>${fmtAr(c.trickObj.answer)}</div></div>
+          ${c.trickObj.dontConfuse ? `<div class="trick-row warn"><span class="trick-lbl">متتلخبطش:</span><div>${fmtAr(c.trickObj.dontConfuse)}</div></div>` : ''}
+        </div>
+      ` : c.compObj ? `
         ${c.compObj.purpose ? `<div class="ar-explain" style="padding-bottom:10px">${fmtAr(c.compObj.purpose)}</div>` : ''}
         <table class="tbl"><thead><tr><th>وجه المقارنة</th><th class="en">${esc(c.compObj.colA)}</th><th class="en">${esc(c.compObj.colB)}</th></tr></thead>
         <tbody>${(c.compObj.rows||[]).map(r=>`<tr><td><b>${esc(r.f)}</b></td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>
         ${c.compObj.tip ? `<div class="key-line" style="margin-top:14px">${IC.bulb('sm')} <div>${fmtAr(c.compObj.tip)}</div></div>` : ''}
       ` : `
-        ${(S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]?.full) ? `<div class="slide-img-wrap"><img src="${S.slideImgs[`${c.lec}_${c.slide}`].full}" alt="Slide ${c.slide}" loading="lazy"></div>` : ''}
-        <div class="en-block">
-          ${c.en ? `<div>${esc(c.en)}</div>` : ''}
-          ${c.steps ? `<ol style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:20px">${c.steps.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ol>` : ''}
-          ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
-        </div>
-        <div class="ar-explain">${fmtAr(c.ar)}</div>
-        ${(c.example || c.exampleAr) ? `
-          <div class="key-line" style="margin-top:8px">
-            ${IC.bulb('sm')}
-            <div>
-              ${c.example ? `<div class="en" style="margin-bottom:4px;font-weight:700">${esc(c.example)}</div>` : ''}
-              ${c.exampleAr ? `<div>${fmtAr(c.exampleAr)}</div>` : ''}
+        <div class="card-tri-layout ${hasVisualHeader ? 'has-slide' : ''}">
+          ${slideMediaHtml ? `<div class="card-slide-col">${slideMediaHtml}</div>` : ''}
+          <div class="card-text-col">
+            <div class="en-block">
+              ${c.en ? `<div>${esc(c.en)}</div>` : ''}
+              ${c.steps ? `<ol style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:20px">${c.steps.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ol>` : ''}
+              ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
             </div>
-          </div>` : ''}
+            <div class="ar-explain">${fmtAr(c.ar)}</div>
+            ${(c.example || c.exampleAr) ? `
+              <div class="key-line" style="margin-top:8px">
+                ${IC.bulb('sm')}
+                <div>
+                  ${c.example ? `<div class="en" style="margin-bottom:4px;font-weight:700">${esc(c.example)}</div>` : ''}
+                  ${c.exampleAr ? `<div>${fmtAr(c.exampleAr)}</div>` : ''}
+                </div>
+              </div>` : ''}
+          </div>
+        </div>
       `}
     </div>
     <div class="card-foot">
       <button class="btn sm soft" data-ask-card="${c.id}" style="padding:6px 13px;min-height:34px;font-size:12.5px">${IC.msg('sm')} <span>اسأل / بسّطهالي</span></button>
       <div class="flex" style="gap:6px">
-        <span class="mut" dir="ltr" style="font-size:11.5px">${c.compObj ? 'Comparison' : `Slide ${c.slide}`}</span>
+        <span class="mut" dir="ltr" style="font-size:11.5px">${c.trickObj ? 'Exam Trick' : (c.compObj ? 'Comparison' : `Slide ${c.slide}`)}</span>
         <button class="sb-del" data-del-card="${c.id}" title="حذف الكارت">${IC.trash('sm')}</button>
       </div>
     </div>
@@ -367,7 +430,7 @@ function renderColorCard(c) {
 function viewRevShelves() {
   const pills = [
     ['defs', `التعريفات (${S.kb.defs.length})`],
-    ['comps', `المقارنات (${S.kb.comps.length})`],
+    ['tricks', `تريكات الامتحان (${(S.kb.tricks||[]).length})`],
     ['causes', `الأسباب (${S.kb.causes.length})`],
     ['funcs', `الوظائف (${S.kb.funcs.length})`],
     ['lists', `القوائم (${S.kb.lists.length})`]
@@ -387,9 +450,10 @@ function viewRevShelves() {
   const paint = () => {
     const map = { defs:'def', comps:'comp', causes:'cause', funcs:'func', lists:'list' };
     const q = shelfSearchQ.trim().toLowerCase();
-    const sourceList = S.shelf === 'comps' ? getCompCards(S.kb) : S.cards.filter(c => c.cat === map[S.shelf]);
+    const sourceList = S.shelf === 'tricks' ? getTrickCards(S.kb) : S.cards.filter(c => c.cat === map[S.shelf]);
     const list = sourceList.filter(c => !q || (c.title||'').toLowerCase().includes(q) || (c.ar||'').toLowerCase().includes(q) || (c.en||'').toLowerCase().includes(q));
-    $('#shelfCards').innerHTML = list.length ? list.map(renderColorCard).join('') : '<div class="card mut" style="text-align:center">لا توجد نتائج.</div>';
+    $('#shelfCards').innerHTML = list.length ? list.map(c => renderColorCard(c, false)).join('') : '<div class="card mut" style="text-align:center">لا توجد نتائج.</div>';
+    SlideRenderer.hydrateVisibleSlides();
   };
   paint();
   $('#shelfSearch').oninput = e => { shelfSearchQ = e.target.value; paint(); };
@@ -458,7 +522,8 @@ function renderActiveGroup() {
     $('#app').innerHTML = `
     <div class="fs-bar">
       <button class="btn sm sec" id="gExit">${IC.arrowR('sm')} <span>رجوع</span></button>
-      <span class="badge comp">${IC.bolt('sm')} <span>سؤال تثبيت سريع</span></span>
+      <span class="badge pri">${IC.bolt('sm')} <span>سؤال تثبيت سريع</span></span>
+      <button class="btn sm soft" id="ckSkip"><span>تخطي</span> ${IC.arrowL('sm')}</button>
     </div>
     <div class="ccard t-comp anim-in">
       <div class="q-text">${esc(q.q)}</div>
@@ -466,6 +531,7 @@ function renderActiveGroup() {
       <div id="ckFb"></div>
     </div>`;
     $('#gExit').onclick = exitGroupToList;
+    $('#ckSkip').onclick = () => { g.mode = 'card'; g.checkQ = null; saveState(); renderActiveGroup(); };
     document.querySelectorAll('[data-cki]').forEach(b => b.onclick = () => {
       const pick = +b.dataset.cki, right = q.k === 'tf' ? (q.a ? 0 : 1) : q.a, ok = pick === right;
       if (!ok && q.cardId && !S.wrongIds.includes(q.cardId)) S.wrongIds.push(q.cardId);
@@ -481,25 +547,55 @@ function renderActiveGroup() {
   }
 
   const c = g.cards[g.idx], isFlagged = S.flaggedIds.includes(c.id);
-  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -3 ? 'المقارنات الشاملة' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة'));
+  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -3 ? 'تريكات الامتحان' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة'));
   $('#app').innerHTML = `
   <div class="fs-shell">
     <div class="fs-bar">
       <button class="btn sm sec" id="gExit">${IC.arrowR('sm')} <span>خروج</span></button>
       <div class="flex">
-        <span class="mut"><b>${titleLabel}</b> · ${g.idx + 1} / ${g.cards.length}</span>
+        <button type="button" class="jump-pill" id="btnJumpDeck" title="انتقال سريع لأي كارت">
+          <b>${titleLabel}</b> · ${g.idx + 1} / ${g.cards.length} ▾
+        </button>
         <span class="timer" id="studyTimerEl">${IC.clock('sm')} <span>${fmtSec(g.sec || 0)}</span></span>
       </div>
       <button class="btn sm ${isFlagged?'soft':'sec'}" id="btnFlag">${IC.star('sm')} <span>${isFlagged ? 'معلّمة' : 'حفظ'}</span></button>
     </div>
     <div class="bar"><i style="width:${((g.idx+1)/g.cards.length)*100}%"></i></div>
-    <div class="fs-body">${renderColorCard(c)}</div>
+    <div class="fs-body">${renderColorCard(c, false)}</div>
     <div class="fs-foot">
       <button class="btn sm sec" id="gPrev" ${g.idx===0?'disabled':''}>${IC.arrowR('sm')} <span>السابق</span></button>
       <button class="btn sm" id="gNext">${(g.idx + 1) % 4 === 0 && g.idx + 1 < g.cards.length ? `<span>سؤال تثبيت سريع</span> ${IC.bolt('sm')}` : `<span>التالي</span> ${IC.arrowL('sm')}`}</button>
     </div>
     <div class="kbd-hint">اختصارات: الأسهم للتنقل · F للحفظ · اضغط على أي صورة للتكبير</div>
-  </div>`;
+  </div>
+  ${g.showJump ? `
+    <div class="modal-bg" id="jumpDeckBg">
+      <div class="modal-box anim-in" style="max-width:460px">
+        <div class="between" style="margin-bottom:12px">
+          <h2 style="margin:0">انتقال سريع (${titleLabel})</h2>
+          <button class="ibtn icon-only" id="btnCloseJump">${IC.x('sm')}</button>
+        </div>
+        <div class="jump-grid">
+          ${g.cards.map((item, jIdx) => `
+            <button type="button" class="jump-item ${jIdx === g.idx ? 'cur' : ''}" data-jcard="${jIdx}">
+              <b>${jIdx + 1}</b>
+              <small>${item.slide ? `S${item.slide}` : '★'}</small>
+            </button>`).join('')}
+        </div>
+      </div>
+    </div>` : ''}`;
+
+  // Hydrate current card's original PDF slide immediately + prefetch next slide for 0ms lag!
+  SlideRenderer.hydrateVisibleSlides();
+  const nextCard = g.cards[g.idx + 1];
+  if (nextCard && nextCard.lec && nextCard.slide) SlideRenderer.prefetchSlide(nextCard.lec, nextCard.slide);
+
+  $('#btnJumpDeck').onclick = () => { g.showJump = !g.showJump; renderActiveGroup(); };
+  const cj = $('#btnCloseJump'); if (cj) cj.onclick = () => { g.showJump = false; renderActiveGroup(); };
+  const jbg = $('#jumpDeckBg'); if (jbg) jbg.onclick = e => { if (e.target === jbg) { g.showJump = false; renderActiveGroup(); } };
+  document.querySelectorAll('[data-jcard]').forEach(b => b.onclick = () => {
+    g.idx = +b.dataset.jcard; g.showJump = false; g.mode = 'card'; g.checkQ = null; saveState(); renderActiveGroup();
+  });
 
   $('#gExit').onclick = exitGroupToList;
   $('#btnFlag').onclick = () => {

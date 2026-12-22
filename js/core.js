@@ -36,13 +36,16 @@ const IC = {
   moon: (c='') => svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', c),
   alert: (c='') => svg('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', c),
   logOut: (c='') => svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', c),
-  home: (c='') => svg('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>', c)
+  home: (c='') => svg('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>', c),
+  mic: (c='') => svg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>', c),
+  vol: (c='') => svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>', c),
+  translate: (c='') => svg('<path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/>', c)
 };
 
 const $ = s => document.querySelector(s);
 
 /* ==================== ADAPTIVE SPEED & STABILITY CONFIG ==================== */
-const MAX_SLIDES_TOTAL = 200;
+const MAX_SLIDES_TOTAL = 250;
 const MAX_OCR_PER_FILE = 40;
 const MAX_IMAGES_DIRECT = 50;
 const CHUNK_SIZE = 6;          // Fast, high-detail chunks (zero rushing on any slide)
@@ -102,7 +105,21 @@ function stripUniformPrefix(opts) {
 }
 
 function shuffleQuestion(q) {
-  if (!q || q.k === 'tf' || !Array.isArray(q.o) || q.o.length < 2) return q;
+  if (!q || q.k === 'tf') return q;
+  if (q.k === 'match') {
+    if (!Array.isArray(q.colA) || !Array.isArray(q.colB) || !Array.isArray(q.a)) return q;
+    const bOpts = stripUniformPrefix(q.colB);
+    const indexed = bOpts.map((o, i) => ({ o, i }));
+    for (let i = indexed.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
+    }
+    const oldToNew = {};
+    indexed.forEach((x, newIdx) => { oldToNew[x.i] = newIdx; });
+    const newA = q.a.map(oldIdx => (oldToNew[oldIdx] !== undefined ? oldToNew[oldIdx] : oldIdx));
+    return { ...q, colA: q.colA.map(cleanTxt), colB: indexed.map(x => x.o), a: newA };
+  }
+  if (!Array.isArray(q.o) || q.o.length < 2) return q;
   const opts = stripUniformPrefix(q.o);
   const indexed = opts.map((o, i) => ({ o, i }));
   for (let i = indexed.length - 1; i > 0; i--) {
@@ -192,7 +209,8 @@ let S = {
   studyPref: { pace: 'normal', status: 'fresh', focusLec: 'all' },
   rawSlides: {},
   slideImgs: {},
-  kb: { defs: [], comps: [], causes: [], funcs: [], lists: [] },
+  pdfBinKeys: {},
+  kb: { defs: [], comps: [], tricks: [], causes: [], funcs: [], lists: [] },
   cards: [],
   groupDone: {},
   flaggedIds: [],
@@ -217,7 +235,7 @@ function syncCurrentWorkspace() {
   const idx = workspaces.findIndex(w => w.id === currentWsId);
   if (idx >= 0) {
     workspaces[idx].data = {
-      lectures: S.lectures, rawSlides: S.rawSlides || {}, slideImgs: S.slideImgs || {}, studyPref: S.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' }, kb: S.kb, cards: S.cards,
+      lectures: S.lectures, rawSlides: S.rawSlides || {}, slideImgs: S.slideImgs || {}, pdfBinKeys: S.pdfBinKeys || {}, studyPref: S.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' }, kb: S.kb, cards: S.cards,
       groupDone: S.groupDone, flaggedIds: S.flaggedIds,
       wrongIds: S.wrongIds, examHistory: S.examHistory || [], coveredIds: S.coveredIds
     };
@@ -282,7 +300,8 @@ function loadWorkspace(id) {
   S.studyPref = ws.data?.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' };
   S.rawSlides = ws.data?.rawSlides || {};
   S.slideImgs = ws.data?.slideImgs || {};
-  S.kb = ws.data?.kb || { defs:[], comps:[], causes:[], funcs:[], lists:[] };
+  S.pdfBinKeys = ws.data?.pdfBinKeys || {};
+  S.kb = ws.data?.kb || { defs:[], comps:[], tricks:[], causes:[], funcs:[], lists:[] };
   S.cards = Array.isArray(ws.data?.cards) ? ws.data.cards : [];
   S.groupDone = ws.data?.groupDone || {};
   S.flaggedIds = ws.data?.flaggedIds || [];
@@ -345,3 +364,129 @@ $('#sbNewBtn').onclick = () => {
   activeGroup = null; activeQuiz = null;
   toggleSidebar(false); goView('upload');
 };
+
+/* ==================== ON-DEMAND PDF SLIDE RENDERER (ZERO RAM BLOAT, ALL GROUPS RELIABLE) ==================== */
+const SlideRenderer = (() => {
+  const docCache = new Map();     // pdfBinKey -> PDFDocumentProxy (max 3)
+  const docInflight = new Map();  // pdfBinKey -> Promise<PDFDocumentProxy>
+  const imgCache = new Map();     // `${binKey}_${pageNum}_${scale}` -> dataUrl (max 45)
+  const inflight = new Map();
+
+  async function getDoc(binKey) {
+    if (!binKey || !window.pdfjsLib) return null;
+    if (docCache.has(binKey)) return docCache.get(binKey);
+    if (docInflight.has(binKey)) return docInflight.get(binKey);
+
+    const job = (async () => {
+      try {
+        const buf = await DB.get(binKey);
+        if (!buf) return null;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        const dataCopy = buf instanceof ArrayBuffer
+          ? new Uint8Array(buf.slice(0))
+          : (buf instanceof Uint8Array ? new Uint8Array(buf) : new Uint8Array(buf));
+        const doc = await pdfjsLib.getDocument({ data: dataCopy }).promise;
+        if (docCache.size >= 3) {
+          const oldestKey = docCache.keys().next().value;
+          try { docCache.get(oldestKey)?.destroy(); } catch {}
+          docCache.delete(oldestKey);
+        }
+        docCache.set(binKey, doc);
+        return doc;
+      } catch {
+        return null;
+      } finally {
+        docInflight.delete(binKey);
+      }
+    })();
+    docInflight.set(binKey, job);
+    return job;
+  }
+
+  function resolveBinKey(lecId) {
+    if (!S.pdfBinKeys) return '';
+    if (S.pdfBinKeys[lecId]) return S.pdfBinKeys[lecId];
+    const keys = Object.values(S.pdfBinKeys).filter(Boolean);
+    return keys.length === 1 ? keys[0] : '';
+  }
+
+  async function getSlideUrl(lecId, slideNum, scale = null) {
+    const binKey = resolveBinKey(lecId);
+    const pNum = parseInt(slideNum, 10);
+    if (!binKey || !pNum || pNum < 1) return '';
+    const realScale = scale || (window.innerWidth < 768 ? 1.1 : 1.3);
+    const cacheKey = `${binKey}_${pNum}_${realScale}`;
+    if (imgCache.has(cacheKey)) {
+      const v = imgCache.get(cacheKey);
+      imgCache.delete(cacheKey);
+      imgCache.set(cacheKey, v);
+      return v;
+    }
+    if (inflight.has(cacheKey)) return inflight.get(cacheKey);
+
+    const job = (async () => {
+      try {
+        const doc = await getDoc(binKey);
+        if (!doc || pNum > doc.numPages) return '';
+        const page = await doc.getPage(pNum);
+        const vp = page.getViewport({ scale: realScale });
+        const c = document.createElement('canvas');
+        c.width = vp.width;
+        c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        const url = c.toDataURL('image/jpeg', 0.80);
+        c.width = 0; c.height = 0;
+        if (imgCache.size >= 45) imgCache.delete(imgCache.keys().next().value);
+        imgCache.set(cacheKey, url);
+        return url;
+      } catch {
+        return '';
+      } finally {
+        inflight.delete(cacheKey);
+      }
+    })();
+    inflight.set(cacheKey, job);
+    return job;
+  }
+
+  function hydrateVisibleSlides() {
+    const slots = document.querySelectorAll('.live-slide-slot[data-lec][data-slide]');
+    slots.forEach(slot => {
+      if (slot.dataset.hydrated === '1') return;
+      slot.dataset.hydrated = '1';
+      const lec = slot.dataset.lec;
+      const slide = parseInt(slot.dataset.slide, 10);
+      const fallbackUrl = slot.dataset.fallback || '';
+
+      getSlideUrl(lec, slide).then(url => {
+        const finalUrl = url || fallbackUrl;
+        if (!slot.isConnected) return;
+        if (!finalUrl) {
+          slot.classList.add('hide');
+          return;
+        }
+        slot.innerHTML = `
+          <div class="live-slide-bar">
+            <span>السلايد الأصلية · Slide ${slide}</span>
+            <span class="live-slide-zoom-hint">اضغط للتكبير 🔍</span>
+          </div>
+          <img src="${finalUrl}" alt="Slide ${slide}" loading="lazy">`;
+        slot.classList.remove('loading');
+      });
+    });
+  }
+
+  function clear() {
+    docCache.forEach(d => { try { d.destroy(); } catch {} });
+    docCache.clear();
+    docInflight.clear();
+    imgCache.clear();
+  }
+
+  function prefetchSlide(lecId, slideNum) {
+    if (!lecId || !slideNum) return;
+    getSlideUrl(lecId, slideNum).catch(() => {});
+  }
+
+  return { getSlideUrl, prefetchSlide, hydrateVisibleSlides, clear };
+})();

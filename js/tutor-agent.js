@@ -1,8 +1,29 @@
-// Module 7: Full-Viewport Slide-Aware Smart Tutor Agent
+// Module 7: Full-Viewport Slide-Aware Smart Tutor Agent (v42: Persistent Memory + Full Lecture Context + Voice Mic)
 /* ==================== SMART TUTOR AGENT ==================== */
-const tutorChats = {}; // Session memory per cardId: { [cardId]: [{ role, text, raw? }] }
+let tutorChats = {}; // Persisted in IndexedDB under 'tutor_chats_v42'
 let activeTutorCard = null;
 let tutorBusy = false;
+let tutorRec = null;
+let tutorRecording = false;
+let tutorVoiceLang = 'ar-EG';
+
+function getTutorChatKey(cardId) {
+  return `${currentWsId || 'default'}::${cardId}`;
+}
+
+async function loadTutorChatsFromDB() {
+  const saved = await DB.get('tutor_chats_v42');
+  if (saved && typeof saved === 'object') tutorChats = saved;
+}
+
+function saveTutorChatsToDB() {
+  // Keep storage lean: cap at 120 most recent card chats
+  const keys = Object.keys(tutorChats);
+  if (keys.length > 120) {
+    keys.slice(0, keys.length - 120).forEach(k => delete tutorChats[k]);
+  }
+  DB.set('tutor_chats_v42', tutorChats);
+}
 
 function formatTutorText(text) {
   const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
@@ -20,16 +41,104 @@ function getRawSlideForCard(c) {
   return (S.rawSlides && S.rawSlides[key]) ? S.rawSlides[key] : '';
 }
 
-function openTutorForCard(cardId) {
-  const card = S.cards.find(c => c.id === cardId) || getCompCards(S.kb).find(c => c.id === cardId);
+function getLectureContextForCard(c) {
+  if (!c || c.compObj || c.trickObj) return '';
+  const sameLecCards = S.cards.filter(x => x.lec === c.lec);
+  const curIdx = sameLecCards.findIndex(x => x.id === c.id);
+
+  // Compact lecture outline (up to 35 titles) so Tutor can connect any part of the lecture
+  const outline = sameLecCards
+    .slice(0, 40)
+    .map(x => `S${x.slide}: ${x.title}`)
+    .join(' | ');
+
+  // Previous & Next slide raw text (or card summary) for seamless continuity
+  const prevSlideNum = c.slide > 1 ? c.slide - 1 : null;
+  const nextSlideNum = c.slide ? c.slide + 1 : null;
+  const prevRaw = prevSlideNum && S.rawSlides ? (S.rawSlides[`${c.lec}_${prevSlideNum}`] || '') : '';
+  const nextRaw = nextSlideNum && S.rawSlides ? (S.rawSlides[`${c.lec}_${nextSlideNum}`] || '') : '';
+
+  const prevCard = curIdx > 0 ? sameLecCards[curIdx - 1] : null;
+  const nextCard = (curIdx >= 0 && curIdx + 1 < sameLecCards.length) ? sameLecCards[curIdx + 1] : null;
+
+  const parts = [];
+  if (outline) parts.push(`LECTURE OUTLINE (${c.lecName}): ${outline}`);
+  if (prevRaw) parts.push(`PREVIOUS SLIDE (Slide ${prevSlideNum}): ${prevRaw.slice(0, 650)}`);
+  else if (prevCard) parts.push(`PREVIOUS TOPIC (S${prevCard.slide} - ${prevCard.title}): ${prevCard.en.slice(0, 350)}`);
+  if (nextRaw) parts.push(`NEXT SLIDE (Slide ${nextSlideNum}): ${nextRaw.slice(0, 650)}`);
+  else if (nextCard) parts.push(`NEXT TOPIC (S${nextCard.slide} - ${nextCard.title}): ${nextCard.en.slice(0, 350)}`);
+
+  return parts.join('\n');
+}
+
+function stopTutorVoice() {
+  tutorRecording = false;
+  if (tutorRec) {
+    try { tutorRec.stop(); } catch {}
+    tutorRec = null;
+  }
+  const btn = $('#btnTutorMic');
+  if (btn) btn.classList.remove('recording');
+}
+
+function toggleTutorVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    showToast('التسجيل الصوتي غير مدعوم في هذا المتصفح — استخدم Chrome', 'err');
+    return;
+  }
+  if (tutorRecording) {
+    stopTutorVoice();
+    return;
+  }
+  try {
+    const rec = new SR();
+    rec.lang = tutorVoiceLang;
+    rec.interimResults = true;
+    rec.continuous = false;
+    tutorRec = rec;
+    tutorRecording = true;
+    const btn = $('#btnTutorMic');
+    if (btn) btn.classList.add('recording');
+    showToast('اتكلم دلوقتي... جاري الاستماع', 'ok');
+
+    const inp = $('#tutorInput');
+    const baseVal = (inp?.value || '').trim();
+
+    rec.onresult = e => {
+      let transcript = '';
+      for (let i = 0; i < e.results.length; i++) {
+        transcript += e.results[i][0].transcript;
+      }
+      if (inp) inp.value = (baseVal ? baseVal + ' ' : '') + transcript.trim();
+    };
+    rec.onerror = err => {
+      stopTutorVoice();
+      if (err.error === 'not-allowed') showToast('يرجى السماح بصلاحية المايكروفون في المتصفح', 'err');
+    };
+    rec.onend = () => {
+      stopTutorVoice();
+      if (inp && inp.value.trim()) inp.focus();
+    };
+    rec.start();
+  } catch {
+    stopTutorVoice();
+    showToast('تعذر تشغيل المايكروفون', 'err');
+  }
+}
+
+function openTutorForCard(cardId, initialQuestion = '') {
+  const card = S.cards.find(c => c.id === cardId) || getTrickCards(S.kb).find(c => c.id === cardId) || getCompCards(S.kb).find(c => c.id === cardId);
   if (!card) return;
   activeTutorCard = card;
+  const chatKey = getTutorChatKey(card.id);
 
-  if (!tutorChats[card.id]) {
-    tutorChats[card.id] = [{
+  if (!Array.isArray(tutorChats[chatKey]) || !tutorChats[chatKey].length) {
+    tutorChats[chatKey] = [{
       role: 'assistant',
-      text: `أهلاً بيك! أنا معاك في "${card.title}"${card.slide ? ` (Slide ${card.slide})` : ''}.\nاختار أي زرار سريع تحت أو اسألني أي حاجة مش واضحة وهبسّطهالك فوراً.`
+      text: `أهلاً بيك! أنا معاك في "${card.title}"${card.slide ? ` (Slide ${card.slide})` : ''} وشايف السلايد اللي قبلها واللي بعدها وفهرس المحاضرة.\nاكتب أو سجّل سؤالك بالمايك وهرد عليك فوراً.`
     }];
+    saveTutorChatsToDB();
   }
 
   let ov = $('#tutorOverlay');
@@ -41,9 +150,14 @@ function openTutorForCard(cardId) {
   }
   ov.classList.remove('hide');
   renderTutorOverlay();
+
+  if (initialQuestion && initialQuestion.trim()) {
+    sendTutorMessage(initialQuestion.trim());
+  }
 }
 
 function closeTutorOverlay() {
+  stopTutorVoice();
   const ov = $('#tutorOverlay');
   if (ov) ov.classList.add('hide');
   activeTutorCard = null;
@@ -54,8 +168,10 @@ function renderTutorOverlay() {
   const c = activeTutorCard;
   if (!ov || !c) return;
 
-  const msgs = tutorChats[c.id] || [];
+  const chatKey = getTutorChatKey(c.id);
+  const msgs = tutorChats[chatKey] || [];
   const hasRaw = !!getRawSlideForCard(c);
+  const hasSpeech = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   ov.innerHTML = `
   <div class="tutor-shell anim-in">
@@ -64,10 +180,13 @@ function renderTutorOverlay() {
         <div class="tutor-avatar">${IC.msg('sm')}</div>
         <div style="overflow:hidden">
           <div class="tutor-title">${esc(c.title)}</div>
-          <div class="mut" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.compObj ? 'مقارنة شاملة' : `${esc(c.lecName)} · Slide ${c.slide}`}</div>
+          <div class="mut" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.trickObj ? 'تريكة امتحان · ذاكرة محفوظة' : (c.compObj ? 'مقارنة شاملة' : `${esc(c.lecName)} · Slide ${c.slide} · ذاكرة محفوظة`)}</div>
         </div>
       </div>
-      <button class="ibtn icon-only" id="btnCloseTutor" title="إغلاق">${IC.x('sm')}</button>
+      <div class="flex" style="gap:6px;flex-shrink:0">
+        <button class="ibtn" id="btnClearTutor" title="محادثة جديدة" style="height:34px;padding:0 10px;font-size:12px">${IC.refresh('sm')} <span>جديدة</span></button>
+        <button class="ibtn icon-only" id="btnCloseTutor" title="إغلاق" style="height:34px;width:34px">${IC.x('sm')}</button>
+      </div>
     </div>
 
     <div class="tutor-body" id="tutorBody">
@@ -82,12 +201,14 @@ function renderTutorOverlay() {
 
     <div class="tutor-foot">
       <div class="tutor-chips">
-        <button class="t-chip" data-tchip="simplify" ${tutorBusy ? 'disabled' : ''}>بسّطهالي أكتر بمثال</button>
-        <button class="t-chip" data-tchip="full_slide" ${tutorBusy ? 'disabled' : ''}>اشرح السلايد كاملة</button>
-        ${hasRaw ? `<button class="t-chip" data-tchip="show_raw" ${tutorBusy ? 'disabled' : ''}>اعرض نص السلايد الأصلي</button>` : ''}
+        <button class="t-chip" data-tchip="simplify" ${tutorBusy ? 'disabled' : ''}>بسّطهالي بمثال</button>
+        <button class="t-chip" data-tchip="connect" ${tutorBusy ? 'disabled' : ''}>اربطها باللي قبلها واللي بعدها</button>
+        <button class="t-chip" data-tchip="full_slide" ${tutorBusy ? 'disabled' : ''}>لخّص السلايد كاملة</button>
+        ${hasRaw ? `<button class="t-chip" data-tchip="show_raw" ${tutorBusy ? 'disabled' : ''}>نص السلايد الأصلي</button>` : ''}
       </div>
       <form class="tutor-form" id="tutorForm">
-        <input id="tutorInput" type="text" placeholder="اسأل أي سؤال عن السلايد أو المعلومة..." autocomplete="off" ${tutorBusy ? 'disabled' : ''}>
+        ${hasSpeech ? `<button type="button" class="ibtn icon-only mic-btn ${tutorRecording ? 'recording' : ''}" id="btnTutorMic" title="تسجيل صوتي">${IC.mic('sm')}</button>` : ''}
+        <input id="tutorInput" type="text" placeholder="اكتب أو سجّل سؤالك بالمايك..." autocomplete="off" ${tutorBusy ? 'disabled' : ''}>
         <button type="submit" class="btn sm" id="tutorSendBtn" ${tutorBusy ? 'disabled' : ''}>إرسال</button>
       </form>
     </div>
@@ -97,6 +218,18 @@ function renderTutorOverlay() {
   if (body) body.scrollTop = body.scrollHeight;
 
   $('#btnCloseTutor').onclick = closeTutorOverlay;
+  $('#btnClearTutor').onclick = () => {
+    stopTutorVoice();
+    tutorChats[chatKey] = [{
+      role: 'assistant',
+      text: `بدأنا محادثة جديدة في "${c.title}". اسألني أي حاجة محتاج تفهمها.`
+    }];
+    saveTutorChatsToDB();
+    renderTutorOverlay();
+  };
+
+  const micBtn = $('#btnTutorMic');
+  if (micBtn) micBtn.onclick = toggleTutorVoice;
 
   ov.querySelectorAll('[data-tchip]').forEach(btn => {
     btn.onclick = () => handleTutorChip(btn.dataset.tchip);
@@ -104,6 +237,7 @@ function renderTutorOverlay() {
 
   $('#tutorForm').onsubmit = e => {
     e.preventDefault();
+    stopTutorVoice();
     const val = ($('#tutorInput')?.value || '').trim();
     if (!val || tutorBusy) return;
     sendTutorMessage(val);
@@ -113,21 +247,28 @@ function renderTutorOverlay() {
 function handleTutorChip(type) {
   if (!activeTutorCard || tutorBusy) return;
   const c = activeTutorCard;
+  const chatKey = getTutorChatKey(c.id);
 
   if (type === 'show_raw') {
     const raw = getRawSlideForCard(c);
-    tutorChats[c.id].push({ role: 'user', text: 'اعرض نص السلايد الأصلي' });
-    tutorChats[c.id].push({
+    tutorChats[chatKey].push({ role: 'user', text: 'اعرض نص السلايد الأصلي' });
+    tutorChats[chatKey].push({
       role: 'assistant',
       raw: !!raw,
       text: raw || 'النص الخام غير متاح لهذه المحاضرة القديمة — أعد رفعها مرة واحدة لتفعيل عرض السلايد الأصلية.'
     });
+    saveTutorChatsToDB();
     renderTutorOverlay();
     return;
   }
 
   if (type === 'simplify') {
     sendTutorMessage('اديني مثال عملي أو رقمي واضح يثبّت الفكرة دي في 4 سطور من غير تطويل.');
+    return;
+  }
+
+  if (type === 'connect') {
+    sendTutorMessage('اربطلي المعلومة دي بالسلايد اللي قبلها والسلايد اللي بعدها عشان أفهم التسلسل في المحاضرة.');
     return;
   }
 
@@ -139,25 +280,30 @@ function handleTutorChip(type) {
 async function sendTutorMessage(userText) {
   const c = activeTutorCard;
   if (!c || tutorBusy) return;
+  const chatKey = getTutorChatKey(c.id);
+  if (!Array.isArray(tutorChats[chatKey])) tutorChats[chatKey] = [];
 
-  tutorChats[c.id].push({ role: 'user', text: userText });
+  tutorChats[chatKey].push({ role: 'user', text: userText });
+  saveTutorChatsToDB();
   tutorBusy = true;
   renderTutorOverlay();
 
   try {
     const rawSlide = getRawSlideForCard(c);
+    const lectureCtx = getLectureContextForCard(c);
     const contextBlock = [
       `CURRENT CARD TITLE: ${c.title}`,
       `LECTURE / SLIDE: ${c.lecName}${c.slide ? ` (Slide ${c.slide})` : ''}`,
       `CARD ENGLISH CONTENT: ${c.en}`,
       `CARD ARABIC EXPLANATION ALREADY SHOWN: ${c.ar}`,
-      rawSlide ? `FULL RAW SLIDE TEXT:\n${rawSlide.slice(0, 2200)}` : ''
+      rawSlide ? `FULL RAW SLIDE TEXT:\n${rawSlide.slice(0, 1800)}` : '',
+      lectureCtx ? `\n--- SURROUNDING LECTURE CONTEXT ---\n${lectureCtx}` : ''
     ].filter(Boolean).join('\n');
 
-    // Keep only last 6 turns for ultra-fast response & minimal token cost
-    const recentHistory = tutorChats[c.id]
+    // Keep last 8 turns for continuity + lean token cost
+    const recentHistory = tutorChats[chatKey]
       .filter(m => !m.raw)
-      .slice(-6)
+      .slice(-8)
       .map(m => ({ role: m.role, content: m.text }));
 
     const messages = [
@@ -165,10 +311,11 @@ async function sendTutorMessage(userText) {
       ...recentHistory
     ];
 
-    const reply = await callTutorChat(messages, 520, 20000);
-    tutorChats[c.id].push({ role: 'assistant', text: reply });
+    const reply = await callTutorChat(messages, 560, 20000);
+    tutorChats[chatKey].push({ role: 'assistant', text: reply });
+    saveTutorChatsToDB();
   } catch (err) {
-    tutorChats[c.id].push({ role: 'assistant', text: `حصلت مشكلة بسيطة في الاتصال: ${err.message || 'حاول تاني بعد لحظة'}` });
+    tutorChats[chatKey].push({ role: 'assistant', text: `حصلت مشكلة بسيطة في الاتصال: ${err.message || 'حاول تاني بعد لحظة'}` });
   } finally {
     tutorBusy = false;
     renderTutorOverlay();

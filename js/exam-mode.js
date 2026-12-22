@@ -215,7 +215,7 @@ function viewExamsList() {
           <h2>تجهيز ورقة الامتحان</h2>
           <p class="mut">ترتيب مخلوط، عد تنازلي حقيقي، بدون تلميحات أو أرقام سلايدات، وتقرير تشخيصي لنقاط الضعف بعد التسليم.</p>
         </div>
-        ${visualCount ? `<span class="badge pri">يشمل ${visualCount} صور Spotter</span>` : ''}
+        
       </div>
 
       <div class="grid2" style="margin-top:10px">
@@ -232,33 +232,38 @@ function viewExamsList() {
         </div>
 
         <div>
-          <label>مستوى الصعوبة</label>
+          <label>منهجية وتدرج الصعوبة</label>
           <select id="exDiff">
-            <option value="medium" selected>متوسط (مستوى امتحان جامعي قياسي)</option>
-            <option value="hard">صعب (أسئلة دكاترة + ربط + Clinical Cases)</option>
+            <option value="mix" selected>ميكس متدرج (فاينل حقيقي: 25% سهل · 45% متوسط · 30% صعب)</option>
+            <option value="easy">سهل (تثبيت التعريفات والأساسيات المباشرة)</option>
+            <option value="medium">متوسط (فهم الآليات والمقارنات والتطبيق)</option>
+            <option value="hard">صعب (مستوى دكاترة · Cases · EXCEPT · ربط عميق)</option>
           </select>
         </div>
 
         <div>
           <label>عدد الأسئلة والوقت</label>
           <select id="exCnt">
-            <option value="15" ${S.masterExamCount===15?'selected':''}>15 سؤال (~12 دقيقة)</option>
-            <option value="25" ${S.masterExamCount===25?'selected':''}>25 سؤال (~20 دقيقة)</option>
-            <option value="35" ${S.masterExamCount===35?'selected':''}>35 سؤال (~29 دقيقة)</option>
+            <option value="15" ${S.masterExamCount===15?'selected':''}>15 سؤال (~13 دقيقة)</option>
+            <option value="25" ${S.masterExamCount===25?'selected':''}>25 سؤال (~21 دقيقة)</option>
+            <option value="35" ${S.masterExamCount===35?'selected':''}>35 سؤال (~30 دقيقة)</option>
           </select>
         </div>
 
         <div style="grid-column:1/-1">
-          <label>تشكيلة الأسئلة</label>
+          <label>تشكيلة أنواع الأسئلة</label>
           <select id="exType">
-            <option value="mix" selected>كوكتيل عملي (MCQ + صح وغلط + صور Spotter)</option>
-            <option value="mcq">اختيارات MCQ + صور Spotter فقط</option>
-            <option value="cases">حالات سريرية وتطبيقية (Clinical Cases + Spotter)</option>
+            <option value="mix" selected>فاينل شامل (MCQ + توصيل Matching + صح وغلط)</option>
+            <option value="mcq">اختيارات (MCQ) فقط</option>
+            <option value="cases">حالات سريرية وتطبيقية (Clinical Cases)</option>
+            <option value="match_only">توصيل (Matching: A with B) فقط</option>
           </select>
         </div>
       </div>
 
-      <button class="btn" id="btnStartRealExam" style="margin-top:16px;background:var(--ink);color:var(--bg)">${IC.trophy('sm')} <span>دخول لجنة الامتحان الآن</span></button>
+      <div id="exBlueprintBox" class="bp-preview"></div>
+
+      <button class="btn" id="btnStartRealExam" style="margin-top:14px;background:var(--ink);color:var(--bg)">${IC.trophy('sm')} <span>دخول لجنة الامتحان الآن</span></button>
       <div id="exMsg" class="mut" style="margin-top:8px;text-align:center"></div>
     </div>
 
@@ -267,13 +272,34 @@ function viewExamsList() {
         <h2 style="margin-bottom:10px">سجل امتحاناتك السابقة</h2>
         ${pastHistory.slice(0, 5).map(h => `
           <div class="between" style="padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px">
-            <div><b>${esc(h.title)}</b> <span class="mut">(${h.diff === 'hard' ? 'صعب' : 'متوسط'} · ${h.total} سؤال)</span></div>
+            <div><b>${esc(h.title)}</b> <span class="mut">(${h.diff === 'hard' ? 'صعب' : (h.diff === 'easy' ? 'سهل' : (h.diff === 'mix' ? 'ميكس فاينل' : 'متوسط'))} · ${h.total} سؤال)</span></div>
             <span class="badge ${h.pct >= 75 ? 'grn' : (h.pct >= 50 ? 'hi' : 'red')}">${h.pct}% · ${esc(h.grade)}</span>
           </div>`).join('')}
       </div>` : ''}
   </div>`;
 
-  $('#exCnt').onchange = e => { S.masterExamCount = +e.target.value; saveState(); };
+  const paintBlueprint = () => {
+    const bp = buildExamBlueprint(+$('#exCnt').value, $('#exDiff').value, $('#exType').value);
+    const el = $('#exBlueprintBox');
+    if (!el) return;
+    el.innerHTML = `
+      <div class="bp-row">
+        <b>توزيع الصعوبة:</b>
+        ${bp.easyN ? `<span class="badge grn">سهل: ${bp.easyN}</span>` : ''}
+        ${bp.medN ? `<span class="badge hi">متوسط: ${bp.medN}</span>` : ''}
+        ${bp.hardN ? `<span class="badge red">صعب: ${bp.hardN}</span>` : ''}
+      </div>
+      <div class="bp-row">
+        <b>أنواع الأسئلة:</b>
+        ${bp.mcqN ? `<span class="badge pri">MCQ: ${bp.mcqN}</span>` : ''}
+        ${bp.matchN ? `<span class="badge pri">توصيل (Matching): ${bp.matchN}</span>` : ''}
+        ${bp.tfN ? `<span class="badge">صح/غلط: ${bp.tfN}</span>` : ''}
+      </div>`;
+  };
+  $('#exDiff').onchange = paintBlueprint;
+  $('#exType').onchange = paintBlueprint;
+  $('#exCnt').onchange = e => { S.masterExamCount = +e.target.value; saveState(); paintBlueprint(); };
+  paintBlueprint();
 
   $('#btnStartRealExam').onclick = async () => {
     const scope = $('#exScope').value;
@@ -292,14 +318,27 @@ function viewExamsList() {
     try {
       const res = await callAI(PROMPT_GEN_QS(subset, realCount, qType, true, diff), true, 6800, w => $('#exMsg').textContent = w, 32000);
       const qs = (res.qs || [])
-        .filter(q => q && q.q && (q.k === 'tf' ? typeof q.a === 'boolean' : Array.isArray(q.o) && q.o.length >= 2 && Number.isInteger(q.a)))
-        .map(q => ({ ...shuffleQuestion(q), pick: null, flagged: false }));
+        .filter(q => {
+          if (!q || !q.q) return false;
+          if (q.k === 'tf') return typeof q.a === 'boolean';
+          if (q.k === 'match') return Array.isArray(q.colA) && q.colA.length >= 2 && Array.isArray(q.colB) && q.colB.length >= q.colA.length && Array.isArray(q.a) && q.a.length === q.colA.length;
+          return Array.isArray(q.o) && q.o.length >= 2 && Number.isInteger(q.a);
+        })
+        .map(q => {
+          const sh = shuffleQuestion(q);
+          const dVal = ['easy', 'medium', 'hard'].includes(sh.diff) ? sh.diff : (diff === 'mix' ? 'medium' : diff);
+          return { ...sh, diff: dVal, pick: sh.k === 'match' ? sh.colA.map(() => null) : null, flagged: false };
+        });
       if (!qs.length) throw new Error('تعذر تجهيز الامتحان، حاول مرة أخرى');
 
-      // Shuffle final questions order so exam is genuinely mixed
+      // Progressive ordering for Final Mix (Easy -> Medium -> Hard), shuffled within each tier!
       for (let i = qs.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [qs[i], qs[j]] = [qs[j], qs[i]];
+      }
+      if (diff === 'mix') {
+        const rank = { easy: 0, medium: 1, hard: 2 };
+        qs.sort((a, b) => (rank[a.diff] ?? 1) - (rank[b.diff] ?? 1));
       }
       qs.forEach(q => { if (q.cardId && !S.coveredIds.includes(q.cardId)) S.coveredIds.push(q.cardId); });
 
@@ -320,6 +359,13 @@ function viewExamsList() {
 }
 
 /* ==================== FULLSCREEN QUIZ RUNNER ==================== */
+const isQAnswered = q => q && (q.k === 'match' ? (Array.isArray(q.pick) && q.pick.every(v => v !== null)) : q.pick !== null);
+const diffBadgeHtml = d => {
+  if (d === 'easy') return '<span class="badge grn">سهل</span>';
+  if (d === 'hard') return '<span class="badge red">صعب</span>';
+  if (d === 'medium') return '<span class="badge hi">متوسط</span>';
+  return '';
+};
 const fmtSec = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
 function syncQuizSec() {
   if (!activeQuiz || !activeQuiz.useTimer) return;
@@ -427,15 +473,24 @@ function renderActiveQuiz() {
 
     ${shownList.length ? shownList.map((w, idx) => {
       const ref = S.cards.find(c => c.id === w.cardId);
-      const rightTxt = w.k === 'tf' ? (w.a ? 'True' : 'False') : w.o[w.a];
-      const userTxt = w.pick === null ? 'لم يُجاب' : (w.k === 'tf' ? (w.pick === 0 ? 'True' : 'False') : w.o[w.pick]);
+      const bLtrs = ['A', 'B', 'C', 'D', 'E', 'F'];
+      const rightTxt = w.k === 'match'
+        ? w.colA.map((aT, rI) => `${rI + 1}→${bLtrs[w.a[rI]]} (${w.colB[w.a[rI]]})`).join(' | ')
+        : (w.k === 'tf' ? (w.a ? 'True' : 'False') : w.o[w.a]);
+      const userTxt = w.k === 'match'
+        ? (!Array.isArray(w.pick) || w.pick.every(v => v === null) ? 'لم يُجاب' : w.colA.map((_, rI) => `${rI + 1}→${w.pick[rI] !== null ? bLtrs[w.pick[rI]] : '—'}`).join(' · '))
+        : (w.pick === null ? 'لم يُجاب' : (w.k === 'tf' ? (w.pick === 0 ? 'True' : 'False') : w.o[w.pick]));
       return `
       <div class="ccard" style="margin-bottom:12px;border-right:4px solid ${w.ok ? 'var(--grn)' : 'var(--red)'}">
         <div class="between">
-          <span class="badge ${w.ok ? 'grn' : 'red'}">${w.ok ? 'إجابة صحيحة' : 'خطأ للمراجعة'}</span>
+          <div class="flex" style="gap:6px"><span class="badge ${w.ok ? 'grn' : 'red'}">${w.ok ? 'إجابة صحيحة' : 'خطأ للمراجعة'}</span>${diffBadgeHtml(w.diff)}</div>
           ${ref ? `<span class="mut" style="font-size:11.5px">${esc(ref.lecName)} · Slide ${ref.slide}</span>` : ''}
         </div>
-        ${(ref && S.slideImgs && S.slideImgs[`${ref.lec}_${ref.slide}`]?.full) ? `<div class="slide-img-wrap"><img src="${S.slideImgs[`${ref.lec}_${ref.slide}`].full}" alt="Slide"></div>` : ''}
+        ${(() => {
+          const imgObj = ref && S.slideImgs ? S.slideImgs[`${ref.lec}_${ref.slide}`] : null;
+          const src = imgObj ? (imgObj.crop || imgObj.full || '') : '';
+          return src ? `<div class="slide-img-wrap"><img src="${src}" alt="Slide"></div>` : '';
+        })()}
         <div class="q-text" style="font-size:15.5px;margin-top:8px">${esc(w.q)}</div>
         ${!w.ok ? `<div class="mut" style="margin-bottom:6px">إجابتك: <b style="color:var(--red)">${esc(userTxt)}</b></div>` : ''}
         <div class="fb ok"><b>الإجابة الصحيحة:</b> <bdi class="en-inline">${esc(rightTxt)}</bdi><div style="margin-top:4px">${fmtAr(w.why)}</div></div>
@@ -446,7 +501,7 @@ function renderActiveQuiz() {
     $('#fltWrong').onclick = () => { az.resultFilter = 'wrong'; renderActiveQuiz(); };
     $('#fltAll').onclick = () => { az.resultFilter = 'all'; renderActiveQuiz(); };
     const rw = $('#qRetryWrong');
-    if (rw) rw.onclick = () => startQuizSession({ type: 'custom', masterIdx: -1, qs: wrong.map(w => ({ ...shuffleQuestion(w), pick: null, ok: undefined })), useTimer: false, immediate: true });
+    if (rw) rw.onclick = () => startQuizSession({ type: 'custom', masterIdx: -1, qs: wrong.map(w => { const sh = shuffleQuestion(w); return { ...sh, pick: sh.k === 'match' ? sh.colA.map(() => null) : null, ok: undefined }; }), useTimer: false, immediate: true });
     $('#qExitDone').onclick = () => { activeQuiz = null; S.savedQuiz = null; saveState(true); render(); };
     return;
   }
@@ -471,17 +526,17 @@ function renderActiveQuiz() {
       <button class="btn sm sec" id="btnQExit">${IC.arrowR('sm')} <span>خروج</span></button>
       <div class="flex">
         <span class="badge ${isRealExam ? 'red' : 'pri'}">${isRealExam ? `امتحان حقيقي · Exam ${az.masterIdx + 1}` : 'تدريب متسلسل'}</span>
-        <span class="mut"><b>${az.i + 1}</b> / ${totalExpected}</span>
+        <button type="button" class="jump-pill" id="btnJumpQuiz" title="انتقال لأي سؤال جاهز"><b>${az.i + 1}</b> / ${totalExpected} ▾</button>
       </div>
       ${az.useTimer ? `<span class="timer ${isRealExam ? 'exam-mode' : ''}" id="qTimerEl">${IC.clock('sm')} <span>${fmtSec(az.sec)}</span></span>` : `<span class="badge">${ref ? `Slide ${ref.slide}` : (q.k==='tf'?'T/F':'MCQ')}</span>`}
     </div>
     <div class="bar"><i style="width:${Math.min(100, ((az.i+1)/totalExpected)*100)}%"></i></div>
-    ${isRealExam ? `<div class="q-nav">${az.qs.map((item, idx) => `<button class="q-dot ${idx===az.i?'cur':''} ${item.flagged?'flg':(item.pick!==null?'ans':'')}" data-qjump="${idx}">${idx+1}</button>`).join('')}</div>` : ''}
+    ${isRealExam ? `<div class="q-nav">${az.qs.map((item, idx) => `<button class="q-dot ${idx===az.i?'cur':''} ${item.flagged?'flg':(isQAnswered(item)?'ans':'')}" data-qjump="${idx}">${idx+1}</button>`).join('')}</div>` : ''}
 
 
 
     <div class="fs-body">
-      <div class="ccard anim-in">
+      <div class="ccard">
         <div>
           ${!isRealExam ? `
             <div class="between" style="margin-bottom:10px">
@@ -492,21 +547,45 @@ function renderActiveQuiz() {
               ${ref ? `<span class="mut" style="font-size:11.5px">${esc(ref.lecName)} · Slide ${ref.slide}</span>` : ''}
             </div>` : `
             <div class="between" style="margin-bottom:10px">
-              <span class="mut" style="font-size:12px;font-weight:700">السؤال ${az.i + 1}</span>
+              <div class="flex" style="gap:6px">
+                <span class="mut" style="font-size:12px;font-weight:700">السؤال ${az.i + 1}</span>
+                ${diffBadgeHtml(q.diff)}
+                ${q.k === 'match' ? '<span class="badge pri">توصيل (Matching)</span>' : ''}
+              </div>
               <button class="btn sm ${q.flagged ? 'soft' : 'sec'}" id="btnFlagQ" style="${q.flagged ? 'border-color:var(--yel);color:var(--yel);background:var(--yel-s)' : ''}">${IC.flag('sm')} <span>${q.flagged ? 'معلّم للمراجعة' : 'علّم للمراجعة'}</span></button>
             </div>`}
-          ${(ref && S.slideImgs && S.slideImgs[`${ref.lec}_${ref.slide}`]?.quiz) ? `
-            <div class="spotter-img-wrap">
-              <span class="spotter-badge">سؤال صورة (Spotter)</span>
-              <img src="${locked ? S.slideImgs[`${ref.lec}_${ref.slide}`].full : S.slideImgs[`${ref.lec}_${ref.slide}`].quiz}" alt="Visual Question">
-            </div>` : ''}
+
           <div class="q-text">${esc(q.q)}</div>
           ${!isRealExam && az.showMeaning ? `<div class="slide-panel"><b class="flex" style="color:var(--pri)">${IC.msg('sm')} <span>معنى السؤال:</span></b><div style="margin-top:4px">${fmtAr(q.qMeaning || 'اقرأ السؤال بهدوء وركز على المطلوب.')}</div></div>` : ''}
+          ${q.k === 'match' ? (() => {
+            const bLtrs = ['A', 'B', 'C', 'D', 'E', 'F'];
+            const picks = Array.isArray(q.pick) ? q.pick : q.colA.map(() => null);
+            return `
+            <div class="match-box">
+              <div class="match-col-b">
+                <div class="match-col-lbl">العمود B (الاختيارات):</div>
+                ${q.colB.map((bTxt, bIdx) => `<div class="match-b-item"><span class="opt-ltr">${bLtrs[bIdx]}</span><span class="en">${esc(bTxt)}</span></div>`).join('')}
+              </div>
+              <div class="match-col-a">
+                <div class="match-col-lbl">العمود A (اختر الحرف المناسب لكل بند):</div>
+                ${q.colA.map((aTxt, aIdx) => `
+                  <div class="match-a-row">
+                    <div class="match-a-txt en"><b>${aIdx + 1}.</b> ${esc(aTxt)}</div>
+                    <div class="match-pills">
+                      ${q.colB.map((_, bIdx) => {
+                        const sel = picks[aIdx] === bIdx;
+                        return `<button type="button" class="m-pill ${sel ? 'sel' : ''}" data-m-row="${aIdx}" data-m-col="${bIdx}">${bLtrs[bIdx]}</button>`;
+                      }).join('')}
+                    </div>
+                  </div>`).join('')}
+              </div>
+            </div>`;
+          })() : `
           <div>${opts.map((o, idx) => {
             let cls = locked ? (idx === right ? 'ok' : (idx === q.pick ? 'no' : '')) : (q.pick === idx ? 'sel' : '');
             return `<button class="opt ${cls}" data-qi="${idx}" ${locked?'disabled':''}><span class="opt-ltr">${q.k==='tf'?(idx===0?'T':'F'):ltrs[idx]}</span><span>${esc(o)}</span></button>`;
           }).join('')}</div>
-          ${locked ? `<div class="fb ${q.pick===right?'ok':'no'}"><b>${q.pick===right?'إجابة صحيحة':'إجابة غير صحيحة'}</b><div style="margin-top:4px">${fmtAr(q.why)}</div></div>` : ''}
+          ${locked ? `<div class="fb ${q.pick===right?'ok':'no'}"><b>${q.pick===right?'إجابة صحيحة':'إجابة غير صحيحة'}</b><div style="margin-top:4px">${fmtAr(q.why)}</div></div>` : ''}`}
         </div>
       </div>
     </div>
@@ -529,7 +608,7 @@ function renderActiveQuiz() {
       </div>
     </div>` : ''}
   ${isRealExam && az.showSubmitConfirm ? (() => {
-    const ansC = az.qs.filter(x => x.pick !== null).length;
+    const ansC = az.qs.filter(x => isQAnswered(x)).length;
     const unansC = az.qs.length - ansC;
     const flgC = az.qs.filter(x => x.flagged).length;
     return `
@@ -549,15 +628,40 @@ function renderActiveQuiz() {
         </div>
       </div>
     </div>`;
-  })() : ''}`;
+  })() : ''}
+  ${az.showQuizJump ? `
+    <div class="modal-bg" id="jumpQuizBg">
+      <div class="modal-box anim-in" style="max-width:460px">
+        <div class="between" style="margin-bottom:12px">
+          <h2 style="margin:0">انتقال سريع للأسئلة (${az.qs.length} جاهز)</h2>
+          <button class="ibtn icon-only" id="btnCloseQJump">${IC.x('sm')}</button>
+        </div>
+        <div class="jump-grid">
+          ${az.qs.map((item, jIdx) => `
+            <button type="button" class="jump-item ${jIdx === az.i ? 'cur' : (isQAnswered(item) ? 'ans' : '')}" data-qjump="${jIdx}">
+              <b>${jIdx + 1}</b>
+              <small>${isQAnswered(item) ? '✓' : '•'}</small>
+            </button>`).join('')}
+        </div>
+      </div>
+    </div>` : ''}`;
 
   $('#btnQExit').onclick = exitQuizToView;
+  if (!isRealExam && az.showInfo) SlideRenderer.hydrateVisibleSlides();
   const hi = $('#btnHelpInfo'); if (hi) hi.onclick = () => { az.showInfo = !az.showInfo; renderActiveQuiz(); };
   const crs = $('#btnCloseRefSheet'); if (crs) crs.onclick = () => { az.showInfo = false; renderActiveQuiz(); };
   const rbg = $('#refSheetBg'); if (rbg) rbg.onclick = e => { if (e.target === rbg) { az.showInfo = false; renderActiveQuiz(); } };
   const hm = $('#btnHelpMean'); if (hm) hm.onclick = () => { az.showMeaning = !az.showMeaning; renderActiveQuiz(); };
   document.querySelectorAll('[data-qi]').forEach(b => b.onclick = () => { q.pick = +b.dataset.qi; saveState(); renderActiveQuiz(); });
-  document.querySelectorAll('[data-qjump]').forEach(b => b.onclick = () => { az.i = +b.dataset.qjump; az.showInfo = false; az.showMeaning = false; saveState(); renderActiveQuiz(); });
+  document.querySelectorAll('[data-m-row]').forEach(b => b.onclick = () => {
+    if (!Array.isArray(q.pick)) q.pick = q.colA.map(() => null);
+    q.pick[+b.dataset.mRow] = +b.dataset.mCol;
+    saveState(); renderActiveQuiz();
+  });
+  const jqBtn = $('#btnJumpQuiz'); if (jqBtn) jqBtn.onclick = () => { az.showQuizJump = !az.showQuizJump; renderActiveQuiz(); };
+  const cjq = $('#btnCloseQJump'); if (cjq) cjq.onclick = () => { az.showQuizJump = false; renderActiveQuiz(); };
+  const jqbg = $('#jumpQuizBg'); if (jqbg) jqbg.onclick = e => { if (e.target === jqbg) { az.showQuizJump = false; renderActiveQuiz(); } };
+  document.querySelectorAll('[data-qjump]').forEach(b => b.onclick = () => { az.i = +b.dataset.qjump; az.showQuizJump = false; az.showInfo = false; az.showMeaning = false; saveState(); renderActiveQuiz(); });
   $('#qPrev').onclick = () => { if (az.i > 0) { az.i--; az.showInfo = false; az.showMeaning = false; saveState(); renderActiveQuiz(); } };
   const nx = $('#qNext');
   if (nx) nx.onclick = async () => {
@@ -592,7 +696,11 @@ function finishQuiz() {
   if (studyTimerId) { clearInterval(studyTimerId); studyTimerId = null; }
   activeQuiz.done = true;
   activeQuiz.qs.forEach(q => {
-    q.ok = q.pick === (q.k === 'tf' ? (q.a ? 0 : 1) : q.a);
+    if (q.k === 'match') {
+      q.ok = Array.isArray(q.pick) && Array.isArray(q.a) && q.a.every((ansIdx, rIdx) => q.pick[rIdx] === ansIdx);
+    } else {
+      q.ok = q.pick === (q.k === 'tf' ? (q.a ? 0 : 1) : q.a);
+    }
     if (!q.ok && q.cardId && !S.wrongIds.includes(q.cardId)) S.wrongIds.push(q.cardId);
   });
   if (activeQuiz.startedAt) {

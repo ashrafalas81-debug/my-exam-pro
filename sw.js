@@ -1,4 +1,4 @@
-const CACHE = 'my-exam-pro-v40';
+const CACHE = 'my-exam-pro-v49';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   './js/study-mode.js',
   './js/exam-mode.js',
   './js/tutor-agent.js',
+  './js/exam-weapons.js',
   './js/app.js'
 ];
 

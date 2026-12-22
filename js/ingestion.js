@@ -79,6 +79,23 @@ function getCompCards(kb) {
   }));
 }
 
+function getTrickCards(kb) {
+  return (kb.tricks || []).filter(x => x && x.title).map((x, idx) => ({
+    id: x.id || `ALL-trick-${idx}`,
+    cat: 'trick',
+    type: 'تريكة امتحان',
+    topic: 'تريكات الامتحان',
+    lec: 'TRICK',
+    lecName: 'تريكات الامتحان',
+    slide: 0,
+    title: x.title,
+    en: x.title,
+    ar: x.answer || '',
+    trickObj: x,
+    hi: true
+  }));
+}
+
 function getGroupCount(totalCards) {
   if (totalCards <= 14) return 2;
   if (totalCards <= 24) return 3;
@@ -172,9 +189,9 @@ async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct
     await Promise.all(batch.map(async job => {
       try {
         const mediaBlob = await zip.file(job.mediaPath).async('blob');
-        if (slideImgs && Object.keys(slideImgs).length < 28) {
+        if (slideImgs && Object.keys(slideImgs).length < 80) {
           const thumb = await fileToThumbDataUrl(mediaBlob).catch(() => '');
-          if (thumb) slideImgs[`${lecId}_${job.num}`] = { full: thumb, quiz: thumb };
+          if (thumb) slideImgs[`${lecId}_${job.num}`] = { full: thumb, crop: thumb, isRealSpotter: true };
         }
         const b64 = await fileToJpegBase64(mediaBlob, 1400, 0.75);
         const ocrTxt = await ocrSlideSmart(b64, job.num, lecName);
@@ -244,6 +261,122 @@ async function inspectAndAddFiles(fileList) {
 
 /* ==================== ADAPTIVE PIPELINE (FAST + NO HANGING) ==================== */
 
+
+/* ==================== REAL EMBEDDED IMAGE EXTRACTOR (PDF.JS OPERATOR LIST) ==================== */
+function mulMat(m1, m2) {
+  return [
+    m1[0]*m2[0] + m1[2]*m2[1],
+    m1[1]*m2[0] + m1[3]*m2[1],
+    m1[0]*m2[2] + m1[2]*m2[3],
+    m1[1]*m2[2] + m1[3]*m2[3],
+    m1[0]*m2[4] + m1[2]*m2[5] + m1[4],
+    m1[1]*m2[4] + m1[3]*m2[5] + m1[5]
+  ];
+}
+
+function applyMat(m, x, y) {
+  return [m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]];
+}
+
+function isRegionVisuallyRich(ctx, x, y, w, h) {
+  try {
+    const sx = Math.max(0, Math.floor(x + w * 0.1));
+    const sy = Math.max(0, Math.floor(y + h * 0.1));
+    const sw = Math.max(10, Math.floor(w * 0.8));
+    const sh = Math.max(10, Math.floor(h * 0.8));
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+    const step = Math.max(4, Math.floor(data.length / 4 / 300)) * 4;
+    let sum = 0, sumSq = 0, n = 0;
+    for (let i = 0; i < data.length; i += step) {
+      const lum = 0.299 * data[i] + 0.587 * data[i+1] + 0.114 * data[i+2];
+      sum += lum; sumSq += lum * lum; n++;
+    }
+    if (!n) return false;
+    const mean = sum / n;
+    const variance = (sumSq / n) - (mean * mean);
+    // Reject nearly solid white/black backgrounds
+    return variance > 160;
+  } catch { return true; }
+}
+
+async function extractRealSpotterImage(page) {
+  try {
+    if (!window.pdfjsLib || !pdfjsLib.OPS) return null;
+    const OPS = pdfjsLib.OPS;
+    const opList = await page.getOperatorList();
+    const vp = page.getViewport({ scale: 1.25 });
+    const stack = [];
+    let ctm = [1, 0, 0, 1, 0, 0];
+    const boxes = [];
+
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      const args = opList.argsArray[i];
+      if (fn === OPS.save) {
+        stack.push(ctm.slice());
+      } else if (fn === OPS.restore) {
+        if (stack.length) ctm = stack.pop();
+      } else if (fn === OPS.transform) {
+        ctm = mulMat(ctm, args);
+      } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintJpegXObject) {
+        const m = mulMat(vp.transform, ctm);
+        const pts = [applyMat(m, 0, 0), applyMat(m, 1, 0), applyMat(m, 0, 1), applyMat(m, 1, 1)];
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const x1 = Math.max(0, Math.min(...xs));
+        const y1 = Math.max(0, Math.min(...ys));
+        const x2 = Math.min(vp.width, Math.max(...xs));
+        const y2 = Math.min(vp.height, Math.max(...ys));
+        const w = x2 - x1, h = y2 - y1;
+        // Filter out tiny icons/logos (<20% width or <16% height) and full-slide background templates (>94% both)
+        const wRatio = w / vp.width, hRatio = h / vp.height;
+        const isFullBg = wRatio > 0.94 && hRatio > 0.94;
+        if (!isFullBg && wRatio >= 0.20 && hRatio >= 0.16 && w >= 110 && h >= 85) {
+          boxes.push({ x: x1, y: y1, w, h, area: w * h });
+        }
+      }
+    }
+
+    if (!boxes.length) return null;
+    // Sort by area descending and pick the most prominent clinical/diagram figure
+    boxes.sort((a, b) => b.area - a.area);
+
+    const c = document.createElement('canvas');
+    c.width = vp.width;
+    c.height = vp.height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+    let chosen = null;
+    for (const b of boxes.slice(0, 3)) {
+      if (isRegionVisuallyRich(ctx, b.x, b.y, b.w, b.h)) {
+        chosen = b;
+        break;
+      }
+    }
+    if (!chosen) { c.width = 0; c.height = 0; return null; }
+
+    // Crop ONLY the exact embedded image region (with small 2px inset)
+    const pad = 2;
+    const cx = Math.max(0, Math.floor(chosen.x + pad));
+    const cy = Math.max(0, Math.floor(chosen.y + pad));
+    const cw = Math.max(40, Math.floor(chosen.w - pad * 2));
+    const ch = Math.max(40, Math.floor(chosen.h - pad * 2));
+
+    const outC = document.createElement('canvas');
+    const maxDim = 760;
+    const scaleOut = Math.min(1, maxDim / Math.max(cw, ch));
+    outC.width = Math.round(cw * scaleOut);
+    outC.height = Math.round(ch * scaleOut);
+    outC.getContext('2d').drawImage(c, cx, cy, cw, ch, 0, 0, outC.width, outC.height);
+    const cropUrl = outC.toDataURL('image/jpeg', 0.72);
+    outC.width = 0; outC.height = 0;
+    c.width = 0; c.height = 0;
+    return { crop: cropUrl, isRealSpotter: true };
+  } catch {
+    return null;
+  }
+}
+
 async function renderPageThumb(page, cropBottomRatio = 0) {
   const vp = page.getViewport({ scale: 0.72 });
   const c = document.createElement('canvas');
@@ -299,7 +432,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   const pace = studyPref.pace || 'normal';
   const STAGE_SIZE = 50; // 4 stages of 50 slides = 200 slides max
   let budget = MAX_SLIDES_TOTAL;
-  const lectures = [], rawSlides = {}, slideImgs = {}, kb = { notes: [], defs: [], comps: [], causes: [], funcs: [], lists: [] };
+  const lectures = [], rawSlides = {}, slideImgs = {}, pdfBinKeys = {}, kb = { notes: [], defs: [], comps: [], tricks: [], causes: [], funcs: [], lists: [] };
   const sources = [...sourceBasket];
   if (pastedText && pastedText.trim().length >= 30) {
     const pSlides = splitPlainText(pastedText.trim());
@@ -321,6 +454,9 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
     if (src.kind === 'pdf') {
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
       const buf = await src.file.arrayBuffer(); hash = fastHash(src.file.name, buf);
+      const pdfBinKey = 'pdf_bin_' + hash;
+      pdfBinKeys[lecId] = pdfBinKey;
+      await DB.set(pdfBinKey, buf.slice(0));
       const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
       const realFrom = Math.min(fromP, pdf.numPages), realTo = Math.min(toP, pdf.numPages, realFrom + budget - 1);
       take = Math.max(0, realTo - realFrom + 1); budget -= take;
@@ -337,20 +473,10 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
         for (const item of batchRes) {
           slides.push({ n: item.n, t: item.t });
           if (item.t.length < IMG_THRESHOLD) imgPages.push({ i: item.n, page: item.page, txt: item.t });
-          const looksVisual = item.n > 1 && (
-            (item.t.length >= 12 && item.t.length < 220 && !/^(thank you|references|cited literature|contents)/i.test(item.t)) ||
-            /(?:figure\s*\d|diagram|clinical example|clinical image|anterior view|lateral view|type\s*\d|deformity|histolog|anatomy|experiment|graph|curve)/i.test(item.t)
-          );
-          if (looksVisual && Object.keys(slideImgs).length < 28) {
-            try {
-              const fullThumb = await renderPageThumb(item.page, 0);
-              const quizThumb = await renderPageThumb(item.page, 0.16); // Crop bottom 16% to hide caption/title in Spotter Qs
-              if (fullThumb) slideImgs[`${lecId}_${item.n}`] = { full: fullThumb, quiz: quizThumb || fullThumb };
-            } catch {}
-          }
+
         }
       }
-      if ((enableOcr || (take > 0 && imgPages.length / take >= 0.6)) && imgPages.length) {
+      if (imgPages.length) { // Auto-OCR any image/table slide with <45 chars so no slide is ever dropped
         const maxOcr = Math.min(imgPages.length, MAX_OCR_PER_FILE);
         for (let k = 0; k < maxOcr; k += 3) {
           const batch = imgPages.slice(k, Math.min(maxOcr, k + 3));
@@ -381,9 +507,9 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
           const pNum = fromP + k + idx;
           const [ocrTxt, thumb] = await Promise.all([
             ocrSlideSmart(await fileToJpegBase64(imgFile), pNum, lecName).catch(() => ''),
-            Object.keys(slideImgs).length < 28 ? fileToThumbDataUrl(imgFile) : Promise.resolve('')
+            Object.keys(slideImgs).length < 80 ? fileToThumbDataUrl(imgFile) : Promise.resolve('')
           ]);
-          if (thumb) slideImgs[`${lecId}_${pNum}`] = { full: thumb, quiz: thumb };
+          if (thumb) slideImgs[`${lecId}_${pNum}`] = { full: thumb, crop: thumb, isRealSpotter: true };
           return { n: pNum, t: ocrTxt || '' };
         }));
         resBatch.forEach(s => { slides.push(s); if (s.t.length > 8) ocrCount++; });
@@ -425,7 +551,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
     const stageSig = stageSlides.map(x => `${x.lecId}:${x.n}:${x.t.length}`).join('|');
     const stageHash = fastHash(`st_${stIdx}_${pace}`, new TextEncoder().encode(stageSig).buffer);
-    const cacheKey = `eng_v40_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
+    const cacheKey = `eng_v44_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
     let stageData = forceFresh ? null : await DB.get(cacheKey);
 
     if (stageData && Array.isArray(stageData.notes) && stageData.notes.length) {
@@ -461,16 +587,44 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
             ? PROMPT_EXTRACT_TECH_CHUNK(grp.items, grp.lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 180)}` : '', pace)
             : PROMPT_EXTRACT_CHUNK(grp.items, grp.lecName, prevSl ? `Slide ${prevSl.n}: ${prevSl.t.slice(0, 180)}` : '', isPastExam, pace);
 
-          const res = await callAI(prompt, true, grp.isTech ? 4600 : 4000, null, 25000).catch(() => null);
-          if (res && Array.isArray(res.notes)) {
-            grpResults[myG] = res.notes.map(n => ({
-              ...n,
-              cat: grp.isTech ? 'tech' : n.cat,
-              lecId: grp.lecId,
-              lecName: grp.lecName,
-              lecIdx: grp.lecIdx
-            }));
+          let res = await callAI(prompt, true, grp.isTech ? 4600 : 4000, null, 26000).catch(() => null);
+          // Retry once if chunk failed/timed out (no silent drops!)
+          if (!res || !Array.isArray(res.notes) || !res.notes.length) {
+            await sleep(400);
+            res = await callAI(prompt, true, grp.isTech ? 4600 : 4000, null, 28000).catch(() => null);
           }
+          let chunkNotes = (res && Array.isArray(res.notes)) ? res.notes.map(n => ({
+            ...n,
+            cat: grp.isTech ? 'tech' : n.cat,
+            lecId: grp.lecId,
+            lecName: grp.lecName,
+            lecIdx: grp.lecIdx
+          })) : [];
+
+          // Missing-Slide Guard: detect any meaningful slide in this batch that the model skipped
+          const coveredSlides = new Set(chunkNotes.map(n => Number(n.slide)));
+          const missingSlides = grp.items.filter(sl =>
+            !coveredSlides.has(Number(sl.n)) &&
+            sl.t.length >= 55 &&
+            !/^(thank you|references|cited literature|contents|objectives|outline|learning outcomes)/i.test(sl.t)
+          );
+          if (missingSlides.length) {
+            const rescuePrompt = grp.isTech
+              ? PROMPT_EXTRACT_TECH_CHUNK(missingSlides, grp.lecName, '', pace)
+              : PROMPT_EXTRACT_CHUNK(missingSlides, grp.lecName, '', isPastExam, pace);
+            const rescueRes = await callAI(rescuePrompt, true, 3200, null, 24000).catch(() => null);
+            if (rescueRes && Array.isArray(rescueRes.notes)) {
+              const rescued = rescueRes.notes.map(n => ({
+                ...n,
+                cat: grp.isTech ? 'tech' : n.cat,
+                lecId: grp.lecId,
+                lecName: grp.lecName,
+                lecIdx: grp.lecIdx
+              }));
+              chunkNotes = [...chunkNotes, ...rescued].sort((a, b) => (Number(a.slide) || 0) - (Number(b.slide) || 0));
+            }
+          }
+          if (chunkNotes.length) grpResults[myG] = chunkNotes;
           doneG++;
         }
       };
@@ -503,15 +657,15 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   if (!summaries.length) throw new Error('لم يتم استخراج معلومات — حاول مرة أخرى.');
 
   if (summaries.length >= 4) {
-    onProg(91, 'تجميع المقارنات الشاملة...');
+    onProg(91, 'استخراج تريكات وفخاخ الامتحان...');
     try {
-      const cRes = await callAI(PROMPT_SMART_COMPS(summaries), true, 2500, w => onProg(94, w), 22000);
-      (cRes.comps || []).forEach((c, idx) => kb.comps.push({ ...c, id: `ALL-comp-${idx}`, lecName: 'مقارنة شاملة' }));
+      const tRes = await callAI(PROMPT_EXAM_TRICKS(summaries), true, 2600, w => onProg(94, w), 22000);
+      (tRes.tricks || []).forEach((t, idx) => kb.tricks.push({ ...t, id: `ALL-trick-${idx}`, lecName: 'تريكة امتحان' }));
     } catch {}
   }
   onProg(100, 'خطة المذاكرة جاهزة!');
   const title = sources.length === 1 ? sources[0].name : `${sources[0].name} (+${sources.length - 1})`;
-  return { title, lectures, rawSlides, slideImgs, kb, cards: buildUnifiedCards(kb) };
+  return { title, lectures, rawSlides, slideImgs, pdfBinKeys, kb, cards: buildUnifiedCards(kb) };
 }
 
 /* ==================== PDF EXPORT ==================== */
@@ -523,7 +677,7 @@ function exportPDF() {
   <style>@page{size:A4;margin:13mm 14mm}*{box-sizing:border-box}body{margin:0;font:12.5px/1.65 'Cairo',sans-serif;color:#111}.en{direction:ltr;text-align:left;font-family:'Plus Jakarta Sans',sans-serif}.hdr{background:#0F62FE;color:#fff;padding:16px 20px;border-radius:10px;margin-bottom:14px}h2{font-size:15px;color:#0F62FE;border-bottom:2px solid #0F62FE;padding-bottom:4px;margin:14px 0 8px}table{width:100%;border-collapse:collapse;margin-bottom:10px;font-size:11.5px}th,td{border:1px solid #D1D5DB;padding:7px;text-align:right;vertical-align:top}th{background:#F3F4F6}.box{border:1px solid #D1D5DB;border-radius:8px;padding:8px 10px;margin-bottom:8px}</style></head><body>
   <div class="hdr"><h1 style="margin:0;font-size:19px">ملزمة المراجعة الشاملة</h1><p style="margin:2px 0 0;font-size:12px">${today} · ${S.cards.length} نقطة</p></div>
   ${S.kb.defs.length ? `<h2>1. التعريفات</h2><table><thead><tr><th>المصطلح</th><th>النص</th><th>الشرح</th></tr></thead><tbody>${S.kb.defs.map(d=>`<tr><td class="en"><b>${esc(d.term)}</b></td><td class="en">${esc(d.en)}</td><td>${fmtAr(d.ar)}</td></tr>`).join('')}</tbody></table>`:''}
-  ${S.kb.comps.length ? `<h2>2. المقارنات</h2>${S.kb.comps.map(c=>`<b>${esc(c.title)}</b><table><thead><tr><th>وجه المقارنة</th><th class="en">${esc(c.colA)}</th><th class="en">${esc(c.colB)}</th></tr></thead><tbody>${(c.rows||[]).map(r=>`<tr><td>${esc(r.f)}</td><td>${fmtAr(r.a)}</td><td>${fmtAr(r.b)}</td></tr>`).join('')}</tbody></table>`).join('')}`:''}
+  ${(S.kb.tricks && S.kb.tricks.length) ? `<h2>2. تريكات وفخاخ الامتحان</h2>${S.kb.tricks.map(t=>`<div class="box"><b class="en">${esc(t.title)}</b><div><b>الفخ:</b> ${fmtAr(t.cue)}</div><div><b>الصح:</b> ${fmtAr(t.answer)}</div>${t.dontConfuse ? `<div><b>انتبه:</b> ${fmtAr(t.dontConfuse)}</div>` : ''}</div>`).join('')}`:''}
   ${S.kb.causes.length ? `<h2>3. الأسباب والآليات</h2>${S.kb.causes.map(c=>`<div class="box"><b class="en">${esc(c.title)}</b><div>${fmtAr(c.ar)}</div></div>`).join('')}`:''}
   ${S.kb.funcs.length ? `<h2>4. الوظائف والأمثلة</h2>${S.kb.funcs.map(f=>`<div class="box"><b class="en">${esc(f.title)}</b><div>${fmtAr(f.ar)}</div></div>`).join('')}`:''}
   ${S.kb.lists.length ? `<h2>5. القوائم والأرقام</h2>${S.kb.lists.map(l=>`<div class="box"><b class="en">${esc(l.title)}</b><ul>${(l.items||[]).map(x=>`<li class="en">${esc(x)}</li>`).join('')}</ul><div>${fmtAr(l.ar)}</div></div>`).join('')}`:''}
