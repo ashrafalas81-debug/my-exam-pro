@@ -221,12 +221,12 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
             { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b64 } }
           ]
         }];
-        txt = await callOpenRouterModel(route.model, messages, false, 900, 18000);
+        txt = await callOpenRouterModel(route.model, messages, false, 900, 8500);
       } else {
         txt = await callDirectGeminiModel(route.model, '', [
           { text: promptTxt },
           { inlineData: { mimeType: 'image/jpeg', data: b64 } }
-        ], false, 900, 18000);
+        ], false, 900, 8500);
       }
       return txt === 'NONE' ? '' : txt;
     } catch (err) {

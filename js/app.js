@@ -546,6 +546,62 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+/* ==================== ANDROID BACK BUTTON (HISTORY API) & EXACT STATE RESTORE ==================== */
+let _exitBackArmedAt = 0;
+function pushAppGuardState() {
+  try { history.pushState({ miaApp: 1 }, '', location.href); } catch {}
+}
+
+window.addEventListener('popstate', () => {
+  // 1. Close any open overlay/modal first
+  if ($('#imgLightbox')) { $('#imgLightbox').remove(); pushAppGuardState(); return; }
+  if (popEl) { closeTermPopover(); pushAppGuardState(); return; }
+  if (activeTutorCard) { closeTutorOverlay(); pushAppGuardState(); return; }
+  if ($('#settingsModal') && !$('#settingsModal').classList.contains('hide')) { $('#settingsModal').classList.add('hide'); pushAppGuardState(); return; }
+  if ($('#exitModal') && !$('#exitModal').classList.contains('hide')) { $('#exitModal').classList.add('hide'); pendingExitAction = null; pushAppGuardState(); return; }
+  if ($('#sidebar') && $('#sidebar').classList.contains('open')) { toggleSidebar(false); pushAppGuardState(); return; }
+
+  // 2. Inside active quiz or study deck -> navigate back cleanly instead of exiting app
+  if (activeQuiz) {
+    pushAppGuardState();
+    if (activeQuiz.showInfo) { activeQuiz.showInfo = false; renderActiveQuiz(); return; }
+    if (activeQuiz.showSubmitConfirm) { activeQuiz.showSubmitConfirm = false; renderActiveQuiz(); return; }
+    if (activeQuiz.showQuizJump) { activeQuiz.showQuizJump = false; renderActiveQuiz(); return; }
+    if (activeQuiz.done) { activeQuiz = null; S.savedQuiz = null; saveState(true); render(); return; }
+    exitQuizToView();
+    return;
+  }
+  if (activeGroup) {
+    pushAppGuardState();
+    if (activeGroup.showJump) { activeGroup.showJump = false; renderActiveGroup(); return; }
+    exitGroupToList();
+    return;
+  }
+
+  // 3. Sub-views -> go to parent view
+  const parent = getParentView(S.view);
+  if (parent) {
+    pushAppGuardState();
+    if (isEngineeringBusy) {
+      promptLeave('جاري تجهيز المحاضرة', 'هل تريد إيقاف التجهيز والعودة؟', () => {
+        isEngineeringBusy = false; goView(parent);
+      });
+    } else {
+      goView(parent);
+    }
+    return;
+  }
+
+  // 4. Root screen -> require double-back confirmation before final exit
+  const now = Date.now();
+  if (now - _exitBackArmedAt < 2500) {
+    return; // Allow final exit on second press within 2.5s
+  }
+  _exitBackArmedAt = now;
+  pushAppGuardState();
+  showToast('اضغط رجوع مرة أخرى للخروج النهائي من التطبيق');
+});
+
 (async () => {
   const sc = await DB.get('cfg_v31_dual'); if (sc && (sc.orKey || sc.gemKey)) cfg = { ...DEFAULT_CFG, ...sc };
   const au = await DB.get('admin_usage_v25'); if (au) adminUsage = { ...adminUsage, ...au };
@@ -554,6 +610,31 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   const ss = await DB.get('state_v25'); if (ss && Array.isArray(ss.cards)) S = { ...S, ...ss };
   await Promise.all([loadTutorChatsFromDB(), loadTermCache()]);
   if (!Array.isArray(S.examHistory)) S.examHistory = [];
-  S.view = 'upload';
+
+  // Restore exact last screen / active study card / active quiz automatically
+  if (S.lectures.length && S.cards.length) {
+    if (S.savedQuiz && !S.savedQuiz.done && Array.isArray(S.savedQuiz.qs) && S.savedQuiz.qs.length) {
+      activeQuiz = { ...S.savedQuiz };
+      if (activeQuiz.useTimer) startQuizTimer();
+    } else if (S.savedGroup && Array.isArray(S.savedGroup.cardIds) && S.savedGroup.cardIds.length) {
+      const cards = S.savedGroup.cardIds.map(id => S.cards.find(c => c.id === id)).filter(Boolean);
+      if (cards.length) {
+        activeGroup = {
+          gIdx: S.savedGroup.gIdx,
+          cards,
+          idx: Math.min(S.savedGroup.idx || 0, cards.length - 1),
+          mode: S.savedGroup.mode || 'card',
+          checkQ: S.savedGroup.checkQ || null,
+          sec: 0
+        };
+        startStudyTimer();
+      }
+    }
+    if (!S.view || S.view === 'upload') S.view = 'hub';
+  } else {
+    S.view = 'upload';
+  }
+
+  pushAppGuardState();
   render();
 })();

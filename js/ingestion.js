@@ -210,25 +210,24 @@ async function readPptxFile(buf, lecName, fromP, toP, enableOcr, onProg, basePct
 
   for (let k = 0; k < toRead.length; k += 3) {
     const batch = toRead.slice(k, k + 3);
-    onProg(basePct + 5, `قراءة الرسومات (${doneSlides + 1}/${toRead.length} · إجمالي ${figureSlides}${ocrSkipped ? ` · تخطي ${ocrSkipped}` : ''})...`);
     await Promise.all(batch.map(async job => {
       const target = slides.find(s => s.n === job.num);
-      let slideGotText = false;
-      for (let idx = 0; idx < job.mediaPaths.length; idx++) {
+      const figRes = await Promise.all(job.mediaPaths.map(async (mp, idx) => {
         try {
-          const mediaBlob = await zip.file(job.mediaPaths[idx]).async('blob');
+          const mediaBlob = await zip.file(mp).async('blob');
           const b64 = await fileToJpegBase64(mediaBlob, 1400, 0.75);
           const ocrTxt = await ocrSlideSmart(b64, job.num, lecName);
-          if (ocrTxt && ocrTxt.length > 8 && target) {
-            target.t = (target.t ? target.t + '\n' : '') + `[Figure ${idx + 1}]: ${ocrTxt}`;
-            slideGotText = true;
-          }
+          return (ocrTxt && ocrTxt.length > 8) ? `[Figure ${idx + 1}]: ${ocrTxt}` : '';
         } catch {
           ocrFailed++;
+          return '';
         }
-      }
-      if (slideGotText) ocrCount++;
+      }));
+      const joined = figRes.filter(Boolean).join('\n');
+      if (joined && target) { target.t = (target.t ? target.t + '\n' : '') + joined; ocrCount++; }
       doneSlides++;
+      const pct = Math.min(34, basePct + 5 + Math.round((doneSlides / Math.max(1, toRead.length)) * 26));
+      onProg(pct, `قراءة الرسومات (${doneSlides}/${toRead.length} · إجمالي ${figureSlides}${ocrSkipped ? ` · تخطي ${ocrSkipped}` : ''})...`);
     }));
   }
   return { slides, ocrCount, figureSlides, ocrSkipped, ocrFailed };
@@ -425,7 +424,7 @@ async function extractRealSpotterImage(page, precomputedBoxes = null) {
       const ch = Math.max(40, Math.floor(b.h - pad * 2));
 
       const outC = document.createElement('canvas');
-            const maxDim = 760;
+      const maxDim = 760;
       const scaleOut = Math.min(1, maxDim / Math.max(cw, ch));
       outC.width = Math.round(cw * scaleOut);
       outC.height = Math.round(ch * scaleOut);
@@ -559,7 +558,6 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
       let doneOcr = 0;
       for (let k = 0; k < toRead.length; k += 3) {
         const batch = toRead.slice(k, k + 3);
-        onProg(basePct + 5, `قراءة الرسومات (${doneOcr + 1}/${toRead.length} · إجمالي ${lecFigureSlides}${lecSkipped ? ` · تخطي ${lecSkipped}` : ''})...`);
         await Promise.all(batch.map(async job => {
           const target = slides.find(s => s.n === job.n);
           let gotText = false;
@@ -573,15 +571,22 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
             if (crops[0]?.crop && Object.keys(slideImgs).length < 80) {
               slideImgs[`${lecId}_${job.n}`] = { full: crops[0].crop, crop: crops[0].crop, isRealSpotter: true };
             }
-            for (let cIdx = 0; cIdx < crops.length; cIdx++) {
+            const figRes = await Promise.all(crops.map(async (cr, cIdx) => {
               try {
-                const ocrTxt = await ocrSlideSmart(crops[cIdx].b64, job.n, lecName);
-                if (ocrTxt && ocrTxt.length > 8 && target) { target.t = (target.t ? target.t + '\n' : '') + `[Figure ${cIdx + 1}]: ${ocrTxt}`; gotText = true; }
-              } catch { ocrStats.ocrFailed++; }
-            }
+                const ocrTxt = await ocrSlideSmart(cr.b64, job.n, lecName);
+                return (ocrTxt && ocrTxt.length > 8) ? `[Figure ${cIdx + 1}]: ${ocrTxt}` : '';
+              } catch {
+                ocrStats.ocrFailed++;
+                return '';
+              }
+            }));
+            const joined = figRes.filter(Boolean).join('\n');
+            if (joined && target) { target.t = (target.t ? target.t + '\n' : '') + joined; gotText = true; }
           }
           if (gotText) { ocrCount++; ocrStats.ocrRead++; }
           doneOcr++;
+          const pct = Math.min(34, basePct + 5 + Math.round((doneOcr / Math.max(1, toRead.length)) * 26));
+          onProg(pct, `قراءة الرسومات (${doneOcr}/${toRead.length} · إجمالي ${lecFigureSlides}${lecSkipped ? ` · تخطي ${lecSkipped}` : ''})...`);
         }));
       }
     } else if (src.kind === 'pptx') {
