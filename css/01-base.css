@@ -1582,3 +1582,21 @@ details summary {
   .fs-body .ccard { min-height: 440px; padding: 30px 32px; }
   input, select, textarea { font-size: 14.5px; }
 }
+
+
+/* v57 additions merged with the approved calm-paper system */
+.mode-tile.serious:hover { border-color: var(--ink); }
+@media (max-width: 639px) {
+.mode-grid { grid-template-columns: 1fr; gap: 12px; }
+}
+@media (min-width: 640px) and (max-width: 1024px) {
+.mode-grid { grid-template-columns: repeat(3, 1fr); gap: 14px; }
+}
+@media (min-width: 640px) and (max-width: 1024px) and (orientation: landscape) {
+main { max-width: 900px; }
+body.fs-mode main { max-width: 820px; }
+.fs-body .ccard { min-height: min(58dvh, 430px); }
+}
+@media (min-width: 1025px) {
+.mode-grid { gap: 18px; }
+}

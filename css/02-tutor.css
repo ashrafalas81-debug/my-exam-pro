@@ -242,3 +242,19 @@
   border-radius: var(--rad);
   flex-shrink: 0;
 }
+
+
+/* v57 additions merged with the approved calm-paper system */
+.tutor-form textarea {
+  flex: 1; margin: 0; padding: 10px 14px; border-radius: 12px;
+  min-height: 44px; max-height: 136px; resize: none;
+  overflow-y: auto; line-height: 1.55; font-size: 15.5px;
+}
+.t-bubble.streaming::after {
+  content: "▍";
+  display: inline-block;
+  margin-inline-start: 3px;
+  color: var(--pri);
+  animation: tBlink 0.9s steps(1) infinite;
+}
+@keyframes tBlink { 50% { opacity: 0; } }

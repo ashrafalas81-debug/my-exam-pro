@@ -489,3 +489,13 @@
 [data-theme="dark"] .m-pill.sel {
   color: #141B19;
 }
+
+
+/* v57 additions merged with the approved calm-paper system */
+@media (max-width: 639px) {
+.mode-grid { grid-template-columns: 1fr !important; }
+}
+.mode-tile.exam-pts:hover { border-color: var(--yel); }
+.mode-tile.exam-pts::before {
+  background: linear-gradient(90deg, transparent, var(--yel), transparent);
+}
