@@ -184,7 +184,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
     const stageSig = stageSlides.map(x => `${x.lecId}:${x.n}:${x.t.length}`).join('|');
     const stageHash = fastHash(`st_${stIdx}_${pace}`, new TextEncoder().encode(stageSig).buffer);
-    const cacheKey = `eng_v44_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
+    const cacheKey = `eng_v55_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
     let stageData = forceFresh ? null : await DB.get(cacheKey);
 
     if (stageData && Array.isArray(stageData.notes) && stageData.notes.length) {
@@ -204,9 +204,9 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
         }
       }
 
-      const WORKERS = Math.min(miniGroups.length, 6);
+      const WORKERS = Math.min(miniGroups.length, 4);
       const grpResults = new Array(miniGroups.length).fill(null);
-      let nextG = 0, doneG = 0;
+      let nextG = 0, doneG = 0, stageHadFallback = false;
 
       const worker = async () => {
         while (nextG < miniGroups.length) {
@@ -245,7 +245,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
             const rescuePrompt = grp.isTech
               ? PROMPT_EXTRACT_TECH_CHUNK(missingSlides, grp.lecName, '', pace)
               : PROMPT_EXTRACT_CHUNK(missingSlides, grp.lecName, '', isPastExam, pace);
-            const rescueRes = await callAI(rescuePrompt, true, 3200, null, 24000).catch(() => null);
+            const rescueRes = await callAI(rescuePrompt, true, 4000, null, 28000).catch(() => null);
             if (rescueRes && Array.isArray(rescueRes.notes)) {
               const rescued = rescueRes.notes.map(n => ({
                 ...n,
@@ -254,8 +254,45 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
                 lecName: grp.lecName,
                 lecIdx: grp.lecIdx
               }));
-              chunkNotes = [...chunkNotes, ...rescued].sort((a, b) => (Number(a.slide) || 0) - (Number(b.slide) || 0));
+              chunkNotes = [...chunkNotes, ...rescued];
             }
+
+            // 1-by-1 Rescue Fallback for any slide still missing after batch rescue
+            const coveredAfterBatch = new Set(chunkNotes.map(n => Number(n.slide)));
+            const stillMissing = missingSlides.filter(sl => !coveredAfterBatch.has(Number(sl.n)));
+            for (const sl of stillMissing) {
+              const singlePrompt = grp.isTech
+                ? PROMPT_EXTRACT_TECH_CHUNK([sl], grp.lecName, '', pace)
+                : PROMPT_EXTRACT_CHUNK([sl], grp.lecName, '', isPastExam, pace);
+              const singleRes = await callAI(singlePrompt, true, 4000, null, 26000).catch(() => null);
+              if (singleRes && Array.isArray(singleRes.notes) && singleRes.notes.length) {
+                chunkNotes.push(...singleRes.notes.map(n => ({
+                  ...n,
+                  slide: Number(n.slide) || sl.n,
+                  cat: grp.isTech ? 'tech' : n.cat,
+                  lecId: grp.lecId,
+                  lecName: grp.lecName,
+                  lecIdx: grp.lecIdx
+                })));
+              } else {
+                // Hard Guarantee: never drop a slide silently — insert raw slide card
+                stageHadFallback = true;
+                const firstLine = sl.t.split('\n').map(x => x.trim()).find(Boolean) || `Slide ${sl.n}`;
+                chunkNotes.push({
+                  slide: sl.n,
+                  topic: grp.lecName,
+                  cat: grp.isTech ? 'tech' : 'def',
+                  title: firstLine.slice(0, 90),
+                  en: sl.t.slice(0, 900),
+                  ar: 'تم حفظ نص السلايد الأصلي هنا لضمان عدم سقوط أي شريحة — يمكنك الضغط على «اسأل / بسّطهالي» لشرحها فوراً.',
+                  hi: false,
+                  lecId: grp.lecId,
+                  lecName: grp.lecName,
+                  lecIdx: grp.lecIdx
+                });
+              }
+            }
+            chunkNotes.sort((a, b) => (Number(a.slide) || 0) - (Number(b.slide) || 0));
           }
           if (chunkNotes.length) grpResults[myG] = chunkNotes;
           doneG++;
@@ -264,7 +301,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
       await Promise.all(Array.from({ length: WORKERS }, () => worker()));
       for (const arr of grpResults) if (Array.isArray(arr)) stageData.notes.push(...arr);
-      if (stageData.notes.length > 0) await DB.set(cacheKey, stageData);
+      if (stageData.notes.length > 0 && !stageHadFallback) await DB.set(cacheKey, stageData);
     }
 
     (stageData.notes || []).forEach(it => {

@@ -11,6 +11,11 @@ function exportPDF() {
   ${S.kb.causes.length ? `<h2>3. الأسباب والآليات</h2>${S.kb.causes.map(c=>`<div class="box"><b class="en">${esc(c.title)}</b><div>${fmtAr(c.ar)}</div></div>`).join('')}`:''}
   ${S.kb.funcs.length ? `<h2>4. الوظائف والأمثلة</h2>${S.kb.funcs.map(f=>`<div class="box"><b class="en">${esc(f.title)}</b><div>${fmtAr(f.ar)}</div></div>`).join('')}`:''}
   ${S.kb.lists.length ? `<h2>5. القوائم والأرقام</h2>${S.kb.lists.map(l=>`<div class="box"><b class="en">${esc(l.title)}</b><ul>${(l.items||[]).map(x=>`<li class="en">${esc(x)}</li>`).join('')}</ul><div>${fmtAr(l.ar)}</div></div>`).join('')}`:''}
+  ${(() => {
+    const ann = (typeof getAnnotatedCards === 'function') ? getAnnotatedCards().filter(c => getSlideNote(c.lec, c.slide, c.id).text.trim()) : [];
+    if (!ann.length) return '';
+    return `<h2>ملاحظاتي الشخصية على السلايدات</h2>${ann.map(c => `<div class="box" style="border-right:3px solid #0D7A6F;background:#F0FDFA"><b>${esc(c.title)} (Slide ${c.slide})</b><div style="white-space:pre-wrap;margin-top:4px">${esc(getSlideNote(c.lec, c.slide, c.id).text)}</div></div>`).join('')}`;
+  })()}
   </body></html>`;
   let fr = document.getElementById('pdfFr'); if (fr) fr.remove();
   fr = document.createElement('iframe'); fr.id = 'pdfFr'; fr.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
