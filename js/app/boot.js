@@ -1,16 +1,25 @@
 // Single consolidated global click listener
 document.addEventListener('click', e => {
-  if (popEl && !e.target.closest('.term-popover') && !e.target.closest('.en-inline')) {
+  if (popEl && !e.target.closest('.term-popover') && !e.target.closest('.en-inline') && !e.target.closest('.en-word') && !e.target.closest('.lb-txt-span')) {
     closeTermPopover();
   }
-  const enTerm = e.target.closest('.ccard[data-card-id] .en-inline');
+  const enTerm = e.target.closest('.ccard[data-card-id] .en-inline, .ccard[data-card-id] .en-word');
   if (enTerm && (!window.getSelection || window.getSelection().isCollapsed)) {
     const cardEl = enTerm.closest('.ccard[data-card-id]');
     showTermPopover(enTerm.textContent.trim(), cardEl?.dataset.cardId, enTerm.getBoundingClientRect());
     return;
   }
   const img = e.target.closest('.slide-img-wrap img, .spotter-img-wrap img, .live-slide-slot img');
-  if (img && img.src) { openImageLightbox(img.src); return; }
+  if (img && img.src) {
+    const slot = img.closest('.live-slide-slot');
+    const cardEl = img.closest('.ccard[data-card-id]');
+    openImageLightbox(img.src, {
+      lec: slot?.dataset.lec || '',
+      slide: slot?.dataset.slide ? parseInt(slot.dataset.slide, 10) : 0,
+      cardId: cardEl?.dataset.cardId || ''
+    });
+    return;
+  }
 
   const askBtn = e.target.closest('[data-ask-card]');
   if (askBtn) { openTutorForCard(askBtn.dataset.askCard); return; }
@@ -187,7 +196,7 @@ window.addEventListener('popstate', () => {
   const ws = await DB.get('workspaces_v25'); if (Array.isArray(ws)) workspaces = ws;
   const cws = await DB.get('current_ws_v25'); if (cws) currentWsId = cws;
   const ss = await DB.get('state_v25'); if (ss && Array.isArray(ss.cards)) S = { ...S, ...ss };
-  await Promise.all([loadTutorChatsFromDB(), loadTermCache()]);
+  await Promise.all([loadTutorChatsFromDB(), loadTermCache(), loadSlideNotesFromDB()]);
   if (!Array.isArray(S.examHistory)) S.examHistory = [];
 
   // Restore exact last screen / active study card / active quiz automatically
@@ -217,3 +226,6 @@ window.addEventListener('popstate', () => {
   pushAppGuardState();
   render();
 })();
+
+window.addEventListener('offline', () => showToast('أنت غير متصل بالإنترنت — يمكنك مراجعة محاضراتك المحفوظة', 'err'));
+window.addEventListener('online', () => showToast('عاد الاتصال بالإنترنت', 'ok'));

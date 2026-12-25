@@ -4,6 +4,8 @@ function applyTheme(t) {
   document.documentElement.setAttribute('data-theme', t);
   localStorage.setItem('mia_exam_theme', t);
   $('#btnTheme').innerHTML = t === 'dark' ? IC.sun('sm') : IC.moon('sm');
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (tc) tc.setAttribute('content', t === 'dark' ? '#080C11' : '#0D7A6F');
 }
 applyTheme(localStorage.getItem('mia_exam_theme') || 'light');
 $('#btnTheme').onclick = () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
@@ -121,33 +123,58 @@ function updateTopBackButton() {
   }
 }
 
-function render() {
-  clearTransientOverlays();
-  renderSidebar();
-  updateTopBackButton();
-
-  if (activeQuiz && Array.isArray(activeQuiz.qs) && activeQuiz.qs.length) { renderActiveQuiz(); return; }
-  if (activeGroup && Array.isArray(activeGroup.cards) && activeGroup.cards.length) { renderActiveGroup(); return; }
-  activeQuiz = null;
-  activeGroup = null;
+function showCrashFallback(errMsg) {
   document.body.classList.remove('fs-mode');
+  const appEl = $('#app');
+  if (!appEl) return;
+  appEl.innerHTML = `
+  <div class="card anim-in" style="text-align:center;max-width:440px;margin:28px auto">
+    <div class="exit-ic">${IC.alert('lg')}</div>
+    <h2>حدث خطأ غير متوقع</h2>
+    <p class="mut">${esc(errMsg || 'تعذر عرض هذه الشاشة حالياً.')}</p>
+    <div class="grid2" style="margin-top:14px">
+      <button class="btn sec" id="btnErrHome">العودة للرئيسية</button>
+      <button class="btn" id="btnErrReload">إعادة التحميل</button>
+    </div>
+  </div>`;
+  const bh = $('#btnErrHome');
+  if (bh) bh.onclick = () => { activeQuiz = null; activeGroup = null; S.view = S.lectures.length ? 'hub' : 'upload'; saveState(true); render(); };
+  const br = $('#btnErrReload');
+  if (br) br.onclick = () => location.reload();
+}
 
-  if (S.view === 'upload' || !S.lectures.length) {
-    viewUpload();
-  } else if (S.view === 'hub') {
-    viewHub();
-  } else if (S.view === 'rev_groups') {
-    viewRevGroups();
-  } else if (S.view === 'rev_shelves') {
-    viewRevShelves();
-  } else if (S.view === 'train_setup') {
-    viewTrainSetup();
-  } else if (S.view === 'exams_list') {
-    viewExamsList();
-  } else if (S.view === 'exam_points') {
-    viewExamPoints();
-  } else {
-    viewHub();
+function render() {
+  try {
+    clearTransientOverlays();
+    renderSidebar();
+    updateTopBackButton();
+
+    if (activeQuiz && Array.isArray(activeQuiz.qs) && activeQuiz.qs.length) { renderActiveQuiz(); return; }
+    if (activeGroup && Array.isArray(activeGroup.cards) && activeGroup.cards.length) { renderActiveGroup(); return; }
+    activeQuiz = null;
+    activeGroup = null;
+    document.body.classList.remove('fs-mode');
+
+    if (S.view === 'upload' || !S.lectures.length) {
+      viewUpload();
+    } else if (S.view === 'hub') {
+      viewHub();
+    } else if (S.view === 'rev_groups') {
+      viewRevGroups();
+    } else if (S.view === 'rev_shelves') {
+      viewRevShelves();
+    } else if (S.view === 'train_setup') {
+      viewTrainSetup();
+    } else if (S.view === 'exams_list') {
+      viewExamsList();
+    } else if (S.view === 'exam_points') {
+      viewExamPoints();
+    } else {
+      viewHub();
+    }
+    window.scrollTo(0, 0);
+  } catch (err) {
+    console.error('Render Error:', err);
+    showCrashFallback(err?.message);
   }
-  window.scrollTo(0, 0);
 }
