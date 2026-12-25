@@ -63,3 +63,11 @@ function fastHash(name, buf) {
   for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
   return 'h' + (h >>> 0).toString(16) + '_' + bytes.length;
 }
+
+/* Interactive English word wrapper for .en-block (tap any word to translate, drag to select full phrase) */
+function fmtEnInteractive(s) {
+  const raw = cleanTxt(s);
+  if (!raw) return '';
+  const marked = raw.replace(/([A-Za-z][A-Za-z0-9\-']{1,})/g, m => `\u0003${m}\u0004`);
+  return esc(marked).replace(/\u0003(.+?)\u0004/g, (_, t) => `<span class="en-word">${t}</span>`);
+}
