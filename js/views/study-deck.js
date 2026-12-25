@@ -85,7 +85,7 @@ function renderActiveGroup() {
   }
 
   const c = g.cards[g.idx], isFlagged = S.flaggedIds.includes(c.id);
-  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -3 ? 'تريكات الامتحان' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة'));
+  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -4 ? 'كراسة ملاحظاتي' : (g.gIdx === -3 ? 'تريكات الامتحان' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة')));
   $('#app').innerHTML = `
   <div class="fs-shell">
     <div class="fs-bar">

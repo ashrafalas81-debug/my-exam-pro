@@ -49,6 +49,10 @@ function viewRevGroups() {
       <button class="btn sm soft" id="btnRevExportPdf">${IC.pdf('sm')} <span>تصدير PDF</span></button>
     </div>
 
+    ${(() => {
+      const annCards = (typeof getAnnotatedCards === 'function') ? getAnnotatedCards() : [];
+      return annCards.length ? `<div class="card" style="border-color:var(--pri-b)"><div class="between"><b class="flex" style="color:var(--pri)">${IC.bookmark('sm')} <span>كراسة ملاحظاتي (${annCards.length} سلايد)</span></b><button class="btn sm soft" id="openMyNotes">افتح كراستي</button></div></div>` : '';
+    })()}
     ${S.wrongIds.length ? `<div class="card" style="border-color:var(--red-b)"><div class="between"><b class="flex" style="color:var(--red)">${IC.alert('sm')} <span>نقاط أخطأت فيها (${S.wrongIds.length})</span></b><button class="btn sm red" id="openWrong">راجع أخطائي</button></div></div>` : ''}
     ${S.flaggedIds.length ? `<div class="card"><div class="between"><b class="flex">${IC.star('sm')} <span>كروت معلّمة (${S.flaggedIds.length})</span></b><button class="btn sm soft" id="openFlagged">مراجعة الآن</button></div></div>` : ''}
   </div>`;
@@ -70,6 +74,11 @@ function viewRevGroups() {
   const ow = $('#openWrong');
   if (ow) ow.onclick = () => {
     activeGroup = { gIdx: -2, cards: S.cards.filter(c => S.wrongIds.includes(c.id)), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
+    saveState(true); render();
+  };
+  const omn = $('#openMyNotes');
+  if (omn) omn.onclick = () => {
+    activeGroup = { gIdx: -4, cards: getAnnotatedCards(), idx: 0, mode: 'card', checkQ: null, sec: 0 }; startStudyTimer();
     saveState(true); render();
   };
   const of = $('#openFlagged');
@@ -98,7 +107,7 @@ function renderColorCard(c, animate = false) {
            <div class="live-slide-bar"><span>السلايد الأصلية · Slide ${c.slide}</span><span class="live-slide-zoom-hint">جاري التحميل...</span></div>
            <div class="live-slide-skel"></div>
          </div>`
-      : `<div class="live-slide-slot">
+      : `<div class="live-slide-slot" data-lec="${esc(c.lec)}" data-slide="${c.slide}">
            <div class="live-slide-bar"><span>صورة السلايد · Slide ${c.slide}</span><span class="live-slide-zoom-hint">اضغط للتكبير 🔍</span></div>
            <img src="${fallbackImg}" alt="Slide ${c.slide}" loading="lazy">
          </div>`
@@ -128,16 +137,16 @@ function renderColorCard(c, animate = false) {
           ${slideMediaHtml ? `<div class="card-slide-col">${slideMediaHtml}</div>` : ''}
           <div class="card-text-col">
             <div class="en-block">
-              ${c.en ? `<div>${esc(c.en)}</div>` : ''}
-              ${c.steps ? `<ol style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:20px">${c.steps.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ol>` : ''}
-              ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
+              ${c.en ? `<div>${fmtEnInteractive(c.en)}</div>` : ''}
+              ${c.steps ? `<ol style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:20px">${c.steps.map(x=>`<li style="margin:5px 0">${fmtEnInteractive(x)}</li>`).join('')}</ol>` : ''}
+              ${c.items ? `<ul style="margin:${c.en ? '8px' : '0'} 0 0;padding-inline-start:18px">${c.items.map(x=>`<li style="margin:4px 0">${fmtEnInteractive(x)}</li>`).join('')}</ul>` : ''}
             </div>
             <div class="ar-explain">${fmtAr(c.ar)}</div>
             ${(c.example || c.exampleAr) ? `
               <div class="key-line" style="margin-top:8px">
                 ${IC.bulb('sm')}
                 <div>
-                  ${c.example ? `<div class="en" style="margin-bottom:4px;font-weight:700">${esc(c.example)}</div>` : ''}
+                  ${c.example ? `<div class="en" style="margin-bottom:4px;font-weight:700">${fmtEnInteractive(c.example)}</div>` : ''}
                   ${c.exampleAr ? `<div>${fmtAr(c.exampleAr)}</div>` : ''}
                 </div>
               </div>` : ''}
@@ -145,6 +154,15 @@ function renderColorCard(c, animate = false) {
         </div>
       `}
     </div>
+    ${!isSpecial ? (() => {
+      const sn = (typeof getSlideNote === 'function') ? getSlideNote(c.lec, c.slide, c.id) : { text: '', strokes: [] };
+      const hasN = !!(sn.text.trim() || (sn.strokes && sn.strokes.length));
+      return `
+      <details class="card-note-box" data-note-lec="${esc(c.lec)}" data-note-slide="${c.slide}" data-note-card="${c.id}" ${sn.text.trim() ? 'open' : ''}>
+        <summary><span>ملاحظاتي على السلايد</span><span class="note-has-dot ${hasN ? '' : 'hide'}">● محفوظ</span></summary>
+        <textarea rows="2" placeholder="اكتب ملحوظتك هنا، أو افتح السلايد وارسم بالقلم واضغط «رتّب خطي»...">${esc(sn.text)}</textarea>
+      </details>`;
+    })() : ''}
     <div class="card-foot">
       <button class="btn sm soft" data-ask-card="${c.id}" style="padding:6px 13px;min-height:34px;font-size:12.5px">${IC.msg('sm')} <span>اسأل / بسّطهالي</span></button>
       <div class="flex" style="gap:6px">
