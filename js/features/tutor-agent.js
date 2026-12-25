@@ -1,4 +1,4 @@
-/* ==================== SMART TUTOR MULTI-TURN CHAT ENGINE ==================== */
+/* ==================== SMART TUTOR MULTI-TURN STREAMING CHAT ENGINE ==================== */
 const TUTOR_SYSTEM_PROMPT = `You are a sharp, friendly Egyptian medical & physiotherapy tutor (like ChatGPT when asked directly — clear, helpful, zero fluff).
 A student is looking at a card/slide and wants quick, real understanding.
 
@@ -9,7 +9,132 @@ STRICT STYLE RULES:
 4. Speak natural Egyptian Arabic with clean English medical/math terms (no Arabic transliteration of English terms, no clutter parentheses).
 5. NEVER use **, *, #, or backticks.`;
 
-async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
+async function streamOpenRouterTutor(model, messages, maxTok, timeoutMs, onDelta) {
+  const key = (cfg.orKey || '').trim();
+  if (!key) throw Object.assign(new Error('مفتاح OpenRouter غير موجود'), { fatal: true });
+
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(OR_ENDPOINT, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + key,
+        'HTTP-Referer': 'https://mia-study.app',
+        'X-Title': 'My Exam Pro'
+      },
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: maxTok, stream: true })
+    });
+    if (res.status === 401 || res.status === 402) {
+      modelCooldowns['or:' + model] = Date.now() + 300000;
+      throw new Error('تعذر استخدام OpenRouter');
+    }
+    if (res.status === 429 || res.status >= 500 || res.status === 404) {
+      modelCooldowns['or:' + model] = Date.now() + 15000;
+      throw new Error('ضغط مؤقت على السيرفر');
+    }
+    if (!res.ok || !res.body) throw new Error('تعذر بدء البث');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buf = '', full = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const obj = JSON.parse(payload);
+          const chunk = obj.choices?.[0]?.delta?.content || '';
+          if (chunk) {
+            full += chunk;
+            onDelta(cleanTxt(full));
+          }
+          if (obj.usage) trackUsage(model, obj.usage.prompt_tokens || 0, obj.usage.completion_tokens || 0);
+        } catch {}
+      }
+    }
+    if (!full.trim()) throw new Error('رد فارغ');
+    return cleanTxt(full);
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+async function streamDirectGeminiTutor(model, messages, maxTok, timeoutMs, onDelta) {
+  const key = (cfg.gemKey || '').trim();
+  if (!key) throw Object.assign(new Error('مفتاح Gemini غير موجود'), { fatal: true });
+
+  const sysMsg = messages.find(m => m.role === 'system')?.content || '';
+  const contents = messages
+    .filter(m => m.role !== 'system')
+    .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  const url = `${GEM_BASE}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+  const body = { contents, generationConfig: { temperature: 0.3, maxOutputTokens: maxTok } };
+  if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg }] };
+
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.status === 401 || res.status === 403) {
+      modelCooldowns['gem:' + model] = Date.now() + 300000;
+      throw new Error('مفتاح Gemini المباشر غير صالح');
+    }
+    if (res.status === 429 || res.status >= 500 || res.status === 404) {
+      modelCooldowns['gem:' + model] = Date.now() + 15000;
+      throw new Error('ضغط مؤقت على Gemini');
+    }
+    if (!res.ok || !res.body) throw new Error('تعذر الاتصال بسيرفر Gemini');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buf = '', full = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const obj = JSON.parse(payload);
+          const chunk = obj.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+          if (chunk) {
+            full += chunk;
+            onDelta(cleanTxt(full));
+          }
+          if (obj.usageMetadata) {
+            trackUsage(model, obj.usageMetadata.promptTokenCount || 0, obj.usageMetadata.candidatesTokenCount || 0);
+          }
+        } catch {}
+      }
+    }
+    if (!full.trim()) throw new Error('رد فارغ');
+    return cleanTxt(full);
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+async function callTutorChatStream(messages, onDelta, maxTok = 750, timeoutMs = 28000) {
   const routes = getTextRouteChain();
   if (!routes.length) throw new Error('أضف مفتاح API واحد على الأقل في الإعدادات');
 
@@ -24,40 +149,9 @@ async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
     for (const route of runList) {
       try {
         if (route.prov === 'or') {
-          return await callOpenRouterModel(route.model, messages, false, maxTok, timeoutMs);
+          return await streamOpenRouterTutor(route.model, messages, maxTok, timeoutMs, onDelta);
         } else {
-          // Direct Gemini multi-turn conversion
-          const sysMsg = messages.find(m => m.role === 'system')?.content || '';
-          const key = (cfg.gemKey || '').trim();
-          if (!key) throw Object.assign(new Error('مفتاح Gemini غير موجود'), { fatal: true });
-          const contents = messages
-            .filter(m => m.role !== 'system')
-            .map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-          const url = `${GEM_BASE}/${encodeURIComponent(route.model)}:generateContent?key=${encodeURIComponent(key)}`;
-          const body = {
-            contents,
-            generationConfig: { temperature: 0.3, maxOutputTokens: maxTok }
-          };
-          if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg }] };
-          const res = await fetchTimeout(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-          }, timeoutMs);
-          if (res.status === 401 || res.status === 403) {
-            modelCooldowns['gem:' + route.model] = Date.now() + 300000;
-            throw new Error('مفتاح Gemini المباشر غير صالح');
-          }
-          if (res.status === 429 || res.status >= 500 || res.status === 404) {
-            modelCooldowns['gem:' + route.model] = Date.now() + 15000;
-            throw new Error('ضغط مؤقت على Gemini');
-          }
-          const d = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error('تعذر الاتصال بسيرفر Gemini');
-          trackUsage(route.model, d.usageMetadata?.promptTokenCount || 0, d.usageMetadata?.candidatesTokenCount || 0);
-          const txt = d.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-          if (!txt.trim()) throw new Error('رد فارغ');
-          return cleanTxt(txt);
+          return await streamDirectGeminiTutor(route.model, messages, maxTok, timeoutMs, onDelta);
         }
       } catch (err) {
         if (err.fatal) throw err;
@@ -69,16 +163,17 @@ async function callTutorChat(messages, maxTok = 750, timeoutMs = 18000) {
   throw new Error(lastErr ? lastErr.message : 'تعذر الاتصال — حاول مرة أخرى');
 }
 
-
-
-// Module 7: Full-Viewport Slide-Aware Smart Tutor Agent (v42: Persistent Memory + Full Lecture Context + Voice Mic)
+// Module 7: Full-Viewport Slide-Aware Smart Tutor Agent (v56: Streaming + Auto-Grow Textarea + Continuous Mic)
 /* ==================== SMART TUTOR AGENT ==================== */
-let tutorChats = {}; // Persisted in IndexedDB under 'tutor_chats_v42'
+let tutorChats = {};
 let activeTutorCard = null;
 let tutorBusy = false;
 let tutorRec = null;
 let tutorRecording = false;
+let tutorRecordingIntent = false;
 let tutorVoiceLang = 'ar-EG';
+let tutorDraft = '';
+let tutorVoiceBase = '';
 
 function getTutorChatKey(cardId) {
   return `${currentWsId || 'default'}::${cardId}`;
@@ -90,7 +185,6 @@ async function loadTutorChatsFromDB() {
 }
 
 function saveTutorChatsToDB() {
-  // Keep storage lean: cap at 120 most recent card chats
   const keys = Object.keys(tutorChats);
   if (keys.length > 120) {
     keys.slice(0, keys.length - 120).forEach(k => delete tutorChats[k]);
@@ -118,14 +212,8 @@ function getLectureContextForCard(c) {
   if (!c || c.compObj || c.trickObj) return '';
   const sameLecCards = S.cards.filter(x => x.lec === c.lec);
   const curIdx = sameLecCards.findIndex(x => x.id === c.id);
+  const outline = sameLecCards.slice(0, 40).map(x => `S${x.slide}: ${x.title}`).join(' | ');
 
-  // Compact lecture outline (up to 35 titles) so Tutor can connect any part of the lecture
-  const outline = sameLecCards
-    .slice(0, 40)
-    .map(x => `S${x.slide}: ${x.title}`)
-    .join(' | ');
-
-  // Previous & Next slide raw text (or card summary) for seamless continuity
   const prevSlideNum = c.slide > 1 ? c.slide - 1 : null;
   const nextSlideNum = c.slide ? c.slide + 1 : null;
   const prevRaw = prevSlideNum && S.rawSlides ? (S.rawSlides[`${c.lec}_${prevSlideNum}`] || '') : '';
@@ -144,23 +232,31 @@ function getLectureContextForCard(c) {
   return parts.join('\n');
 }
 
+function autoResizeTutorInput() {
+  const inp = $('#tutorInput');
+  if (!inp) return;
+  inp.style.height = 'auto';
+  inp.style.height = Math.min(inp.scrollHeight, 136) + 'px';
+}
+
 function stopTutorVoice() {
+  tutorRecordingIntent = false;
   tutorRecording = false;
   if (tutorRec) {
-    try { tutorRec.stop(); } catch {}
+    try { tutorRec.onend = null; tutorRec.stop(); } catch {}
     tutorRec = null;
   }
   const btn = $('#btnTutorMic');
-  if (btn) btn.classList.remove('recording');
+  if (btn) {
+    btn.classList.remove('recording');
+    btn.title = 'تسجيل صوتي';
+  }
 }
 
-function toggleTutorVoice() {
+function startVoiceSession() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     showToast('التسجيل الصوتي غير مدعوم في هذا المتصفح — استخدم Chrome', 'err');
-    return;
-  }
-  if (tutorRecording) {
     stopTutorVoice();
     return;
   }
@@ -168,31 +264,52 @@ function toggleTutorVoice() {
     const rec = new SR();
     rec.lang = tutorVoiceLang;
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;
     tutorRec = rec;
     tutorRecording = true;
-    const btn = $('#btnTutorMic');
-    if (btn) btn.classList.add('recording');
-    showToast('اتكلم دلوقتي... جاري الاستماع', 'ok');
 
     const inp = $('#tutorInput');
-    const baseVal = (inp?.value || '').trim();
+    tutorVoiceBase = (inp?.value || '').trim();
+    let sessionFinal = '';
 
     rec.onresult = e => {
-      let transcript = '';
-      for (let i = 0; i < e.results.length; i++) {
-        transcript += e.results[i][0].transcript;
+      let fin = '', interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) fin += t + ' ';
+        else interim += t;
       }
-      if (inp) inp.value = (baseVal ? baseVal + ' ' : '') + transcript.trim();
+      if (fin) sessionFinal += fin;
+      const combined = [tutorVoiceBase, sessionFinal.trim(), interim.trim()].filter(Boolean).join(' ');
+      tutorDraft = combined;
+      const box = $('#tutorInput');
+      if (box) {
+        box.value = combined;
+        autoResizeTutorInput();
+        box.scrollTop = box.scrollHeight;
+      }
     };
+
     rec.onerror = err => {
-      stopTutorVoice();
-      if (err.error === 'not-allowed') showToast('يرجى السماح بصلاحية المايكروفون في المتصفح', 'err');
+      if (err.error === 'not-allowed' || err.error === 'service-not-allowed') {
+        stopTutorVoice();
+        showToast('يرجى السماح بصلاحية المايكروفون في المتصفح', 'err');
+      } else if (err.error === 'no-speech' && tutorRecordingIntent) {
+        // Ignore silence timeouts; onend will seamlessly restart
+      }
     };
+
     rec.onend = () => {
-      stopTutorVoice();
-      if (inp && inp.value.trim()) inp.focus();
+      // Auto-restart seamlessly if user hasn't tapped Stop (prevents Chrome mobile from cutting off on pause!)
+      if (tutorRecordingIntent && activeTutorCard) {
+        setTimeout(() => {
+          if (tutorRecordingIntent && activeTutorCard) startVoiceSession();
+        }, 120);
+      } else {
+        stopTutorVoice();
+      }
     };
+
     rec.start();
   } catch {
     stopTutorVoice();
@@ -200,10 +317,27 @@ function toggleTutorVoice() {
   }
 }
 
+function toggleTutorVoice() {
+  if (tutorRecordingIntent) {
+    stopTutorVoice();
+    showToast('تم إيقاف التسجيل', 'ok');
+    return;
+  }
+  tutorRecordingIntent = true;
+  const btn = $('#btnTutorMic');
+  if (btn) {
+    btn.classList.add('recording');
+    btn.title = 'اضغط لإيقاف التسجيل';
+  }
+  showToast('جاري التسجيل... اتكلم براحتك واضغط تاني لما تخلص', 'ok');
+  startVoiceSession();
+}
+
 function openTutorForCard(cardId, initialQuestion = '') {
   const card = S.cards.find(c => c.id === cardId) || getTrickCards(S.kb).find(c => c.id === cardId) || getCompCards(S.kb).find(c => c.id === cardId);
   if (!card) return;
   activeTutorCard = card;
+  tutorDraft = '';
   const chatKey = getTutorChatKey(card.id);
 
   if (!Array.isArray(tutorChats[chatKey]) || !tutorChats[chatKey].length) {
@@ -263,13 +397,16 @@ function renderTutorOverlay() {
     </div>
 
     <div class="tutor-body" id="tutorBody">
-      ${msgs.map(m => {
+      ${msgs.map((m, idx) => {
         if (m.raw) {
           return `<div class="t-msg bot"><div class="t-bubble raw-slide"><div class="t-raw-lbl">النص الأصلي للسلايد (Slide ${c.slide})</div><div class="en" style="white-space:pre-wrap;font-size:13.5px;line-height:1.65">${esc(m.text)}</div></div></div>`;
         }
-        return `<div class="t-msg ${m.role === 'user' ? 'usr' : 'bot'}"><div class="t-bubble">${m.role === 'user' ? esc(m.text) : formatTutorText(m.text)}</div></div>`;
+        const isStreamingThis = tutorBusy && idx === msgs.length - 1 && m.role === 'assistant';
+        if (isStreamingThis && !m.text) {
+          return `<div class="t-msg bot"><div class="t-bubble typing" id="tutorStreamBubble"><span></span><span></span><span></span></div></div>`;
+        }
+        return `<div class="t-msg ${m.role === 'user' ? 'usr' : 'bot'}"><div class="t-bubble${isStreamingThis ? ' streaming' : ''}" ${isStreamingThis ? 'id="tutorStreamBubble"' : ''}>${m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : formatTutorText(m.text)}</div></div>`;
       }).join('')}
-      ${tutorBusy ? `<div class="t-msg bot"><div class="t-bubble typing"><span></span><span></span><span></span></div></div>` : ''}
     </div>
 
     <div class="tutor-foot">
@@ -280,8 +417,8 @@ function renderTutorOverlay() {
         ${hasRaw ? `<button class="t-chip" data-tchip="show_raw" ${tutorBusy ? 'disabled' : ''}>نص السلايد الأصلي</button>` : ''}
       </div>
       <form class="tutor-form" id="tutorForm">
-        ${hasSpeech ? `<button type="button" class="ibtn icon-only mic-btn ${tutorRecording ? 'recording' : ''}" id="btnTutorMic" title="تسجيل صوتي">${IC.mic('sm')}</button>` : ''}
-        <input id="tutorInput" type="text" placeholder="اكتب أو سجّل سؤالك بالمايك..." autocomplete="off" ${tutorBusy ? 'disabled' : ''}>
+        ${hasSpeech ? `<button type="button" class="ibtn icon-only mic-btn ${tutorRecordingIntent ? 'recording' : ''}" id="btnTutorMic" title="${tutorRecordingIntent ? 'إيقاف التسجيل' : 'تسجيل صوتي'}">${IC.mic('sm')}</button>` : ''}
+        <textarea id="tutorInput" rows="1" placeholder="اكتب سؤالك (يمكنك النزول لسطر جديد) أو سجّل بالمايك..." enterkeyhint="enter" ${tutorBusy ? 'disabled' : ''}>${esc(tutorDraft)}</textarea>
         <button type="submit" class="btn sm" id="tutorSendBtn" ${tutorBusy ? 'disabled' : ''}>إرسال</button>
       </form>
     </div>
@@ -290,9 +427,26 @@ function renderTutorOverlay() {
   const body = $('#tutorBody');
   if (body) body.scrollTop = body.scrollHeight;
 
+  const inp = $('#tutorInput');
+  if (inp) {
+    autoResizeTutorInput();
+    inp.addEventListener('input', () => {
+      tutorDraft = inp.value;
+      autoResizeTutorInput();
+    });
+    // Desktop: Enter sends, Shift+Enter inserts newline. Mobile/Touch: Enter ALWAYS inserts newline!
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+        e.preventDefault();
+        $('#tutorForm')?.requestSubmit();
+      }
+    });
+  }
+
   $('#btnCloseTutor').onclick = closeTutorOverlay;
   $('#btnClearTutor').onclick = () => {
     stopTutorVoice();
+    tutorDraft = '';
     tutorChats[chatKey] = [{
       role: 'assistant',
       text: `بدأنا محادثة جديدة في "${c.title}". اسألني أي حاجة محتاج تفهمها.`
@@ -313,6 +467,8 @@ function renderTutorOverlay() {
     stopTutorVoice();
     const val = ($('#tutorInput')?.value || '').trim();
     if (!val || tutorBusy) return;
+    $('#tutorInput')?.blur(); // Dismiss mobile keyboard cleanly so user can read the streamed answer!
+    tutorDraft = '';
     sendTutorMessage(val);
   };
 }
@@ -357,6 +513,9 @@ async function sendTutorMessage(userText) {
   if (!Array.isArray(tutorChats[chatKey])) tutorChats[chatKey] = [];
 
   tutorChats[chatKey].push({ role: 'user', text: userText });
+  // Push placeholder assistant message for smooth live streaming
+  const botMsg = { role: 'assistant', text: '' };
+  tutorChats[chatKey].push(botMsg);
   saveTutorChatsToDB();
   tutorBusy = true;
   renderTutorOverlay();
@@ -373,9 +532,9 @@ async function sendTutorMessage(userText) {
       lectureCtx ? `\n--- SURROUNDING LECTURE CONTEXT ---\n${lectureCtx}` : ''
     ].filter(Boolean).join('\n');
 
-    // Keep last 8 turns for continuity + lean token cost
     const recentHistory = tutorChats[chatKey]
-      .filter(m => !m.raw)
+      .slice(0, -1)
+      .filter(m => !m.raw && m.text)
       .slice(-8)
       .map(m => ({ role: m.role, content: m.text }));
 
@@ -384,14 +543,37 @@ async function sendTutorMessage(userText) {
       ...recentHistory
     ];
 
-    const reply = await callTutorChat(messages, 560, 20000);
-    tutorChats[chatKey].push({ role: 'assistant', text: reply });
+    const reply = await callTutorChatStream(messages, (partialText) => {
+      botMsg.text = partialText;
+      const bubble = $('#tutorStreamBubble');
+      const body = $('#tutorBody');
+      if (bubble) {
+        const nearBottom = body ? (body.scrollHeight - body.scrollTop - body.clientHeight < 95) : false;
+        bubble.classList.remove('typing');
+        bubble.classList.add('streaming');
+        bubble.innerHTML = formatTutorText(partialText);
+        if (body && nearBottom) body.scrollTop = body.scrollHeight;
+      }
+    }, 620, 28000);
+
+    botMsg.text = reply;
     saveTutorChatsToDB();
   } catch (err) {
-    tutorChats[chatKey].push({ role: 'assistant', text: `حصلت مشكلة بسيطة في الاتصال: ${err.message || 'حاول تاني بعد لحظة'}` });
+    botMsg.text = `حصلت مشكلة بسيطة في الاتصال: ${err.message || 'حاول تاني بعد لحظة'}`;
   } finally {
     tutorBusy = false;
-    renderTutorOverlay();
-    setTimeout(() => $('#tutorInput')?.focus(), 60);
+    // Update controls without yanking scroll or opening the mobile keyboard!
+    const bubble = $('#tutorStreamBubble');
+    if (bubble) {
+      bubble.classList.remove('streaming', 'typing');
+      bubble.removeAttribute('id');
+      bubble.innerHTML = formatTutorText(botMsg.text);
+    }
+    const ov = $('#tutorOverlay');
+    if (ov) {
+      ov.querySelectorAll('.t-chip, #tutorSendBtn, #tutorInput').forEach(el => { el.disabled = false; });
+      const inp = $('#tutorInput');
+      if (inp) { inp.value = tutorDraft; autoResizeTutorInput(); }
+    }
   }
 }

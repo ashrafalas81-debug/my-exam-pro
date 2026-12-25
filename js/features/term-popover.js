@@ -69,6 +69,7 @@ async function showTermPopover(text, cardId, anchorRect) {
   if ($('#tpAskTutor') && card) {
     $('#tpAskTutor').onclick = () => {
       closeTermPopover();
+      $('#imgLightbox')?.remove();
       openTutorForCard(card.id, `ممكن تشرحلي الجزء ده بالتفصيل وبمثال بسيط: "${clean}"`);
     };
   }
@@ -118,7 +119,7 @@ function handleTextSelection() {
 
   const anchorNode = sel.anchorNode;
   const el = anchorNode && anchorNode.nodeType === 3 ? anchorNode.parentElement : anchorNode;
-  const cardEl = el ? el.closest('.ccard[data-card-id]') : null;
+  const cardEl = el ? el.closest('.ccard[data-card-id], #imgLightbox[data-card-id]') : null;
   if (!cardEl || el.closest('.tutor-overlay, .term-popover, .modal-bg')) { closeSelectionBar(); return; }
 
   const range = sel.getRangeAt(0);
@@ -131,7 +132,7 @@ function handleTextSelection() {
   selBarEl.className = 'sel-float-bar anim-in';
   selBarEl.innerHTML = `
     <button type="button" class="sel-btn pri" id="selTransBtn">${IC.translate('sm')} <span>ترجمة سريعة</span></button>
-    <button type="button" class="sel-btn" id="selAskBtn">${IC.msg('sm')} <span>اسأل الـ Tutor</span></button>`;
+    ${cardId ? `<button type="button" class="sel-btn" id="selAskBtn">${IC.msg('sm')} <span>اسأل الـ Tutor</span></button>` : ''}`;
   document.body.appendChild(selBarEl);
 
   const vw = window.innerWidth;
@@ -142,14 +143,15 @@ function handleTextSelection() {
   selBarEl.style.top = top + 'px';
 
   $('#selTransBtn').onmousedown = e => e.preventDefault();
-  $('#selAskBtn').onmousedown = e => e.preventDefault();
+  if ($('#selAskBtn')) $('#selAskBtn').onmousedown = e => e.preventDefault();
   $('#selTransBtn').onclick = () => {
     window.getSelection()?.removeAllRanges();
     showTermPopover(txt, cardId, rect);
   };
-  $('#selAskBtn').onclick = () => {
+  if ($('#selAskBtn')) $('#selAskBtn').onclick = () => {
     window.getSelection()?.removeAllRanges();
     closeSelectionBar();
+    $('#imgLightbox')?.remove();
     openTutorForCard(cardId, `مش فاهم السطر ده، ممكن تشرحهولي ببساطة: "${txt}"`);
   };
 }
