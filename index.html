@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="My Exam Pro — منصة المراجعة والاختبارات الطبية الذكية بالذكاء الاصطناعي.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="My Exam Pro">
@@ -10,11 +11,19 @@
 <meta name="theme-color" content="#0E5C52">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <title>My Exam Pro — منصة المراجعة والاختبارات الطبية</title>
+<script>
+try {
+  var _t = localStorage.getItem('mia_exam_theme');
+  if (_t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+} catch(e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';document.head.appendChild(s);"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';document.head.appendChild(s);"></script>
 <link rel="stylesheet" href="css/01-base.css">
 <link rel="stylesheet" href="css/02-tutor.css">
 <link rel="stylesheet" href="css/03-study-ui.css">
@@ -22,9 +31,9 @@
 </head>
 <body>
 
-<header class="topbar">
+<header class="topbar" role="banner">
   <div class="top-r">
-    <button class="ibtn back-top hide" id="btnTopBack" title="رجوع"></button>
+    <button class="ibtn back-top hide" id="btnTopBack" title="رجوع" aria-label="رجوع"></button>
     <div class="brand" id="brandBtn">
       <div class="brand-ic" id="brandLogo"></div>
       <span>My Exam</span>
@@ -32,33 +41,44 @@
     </div>
   </div>
   <div class="top-l">
-    <button class="ibtn" id="btnToggleSb" title="محاضراتي"></button>
-    <button class="ibtn icon-only" id="btnTheme" title="تبديل المظهر"></button>
-    <button class="ibtn icon-only" id="btnSettings" title="الإعدادات"></button>
+    <button class="ibtn" id="btnToggleSb" title="محاضراتي" aria-label="محاضراتي"></button>
+    <button class="ibtn icon-only" id="btnTheme" title="تبديل المظهر" aria-label="تبديل المظهر"></button>
+    <button class="ibtn icon-only" id="btnSettings" title="الإعدادات" aria-label="الإعدادات"></button>
   </div>
 </header>
 
 <div class="sb-overlay" id="sbOverlay"></div>
 
 <div class="shell">
-  <main id="app"></main>
+  <main id="app">
+    <div class="card proc-screen" style="min-height:46dvh">
+      <div class="gen-spinner" style="width:28px;height:28px;border-width:3px;margin-bottom:14px"></div>
+      <div style="font-weight:800;font-size:15px">جاري تحميل My Exam Pro...</div>
+    </div>
+  </main>
 
-  <aside class="sidebar" id="sidebar">
+  <aside class="sidebar" id="sidebar" role="navigation" aria-label="قائمة المحاضرات">
     <div class="sb-head">
       <b id="sbTitle"></b>
       <div class="flex" style="gap:5px">
-        <button class="ibtn icon-only" id="sbNewBtn" title="رفع محاضرة جديدة"></button>
-        <button class="ibtn icon-only" id="sbCloseBtn" title="إغلاق"></button>
+        <button class="ibtn icon-only" id="sbNewBtn" title="رفع محاضرة جديدة" aria-label="رفع محاضرة جديدة"></button>
+        <button class="ibtn icon-only" id="sbCloseBtn" title="إغلاق" aria-label="إغلاق"></button>
       </div>
     </div>
     <div class="sb-body" id="sbBody"></div>
   </aside>
 </div>
 
-<div id="toast" class="toast"></div>
+<noscript>
+  <div style="padding:24px;text-align:center;font-family:sans-serif">
+    يرجى تفعيل JavaScript في المتصفح لتشغيل My Exam Pro.
+  </div>
+</noscript>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <!-- Leave Warning Popup -->
-<div id="exitModal" class="modal-bg hide">
+<div id="exitModal" class="modal-bg hide" role="dialog" aria-modal="true" aria-labelledby="exitModalTitle">
   <div class="modal-box" style="text-align:center;max-width:380px">
     <div class="exit-ic" id="exitModalIcon"></div>
     <h2 id="exitModalTitle">هل تريد المغادرة؟</h2>
@@ -70,70 +90,84 @@
   </div>
 </div>
 
-<!-- Settings + Admin Modal -->
-<div id="settingsModal" class="modal-bg hide">
+<!-- Settings Modal (Clean for Students + Collapsible Advanced Developer Section) -->
+<div id="settingsModal" class="modal-bg hide" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
   <div class="modal-box">
-    <div class="between" style="margin-bottom:10px">
-      <h2 style="margin:0">الإعدادات</h2>
-      <button class="ibtn icon-only" id="closeSettings"></button>
+    <div class="between" style="margin-bottom:12px">
+      <h2 id="settingsModalTitle" style="margin:0">الإعدادات</h2>
+      <button class="ibtn icon-only" id="closeSettings" aria-label="إغلاق الإعدادات"></button>
     </div>
-    <div class="grid2">
-      <div style="grid-column:1/-1">
-        <label>وضع التشغيل (المحرك المزدوج السريع)</label>
-        <select id="mEngineMode">
-          <option value="dual_auto">مدمج تلقائي (OpenRouter السريع + Gemini المباشر كاحتياط/توازي)</option>
-          <option value="openrouter_only">OpenRouter فقط (1.23s — أسرع استجابة)</option>
-          <option value="gemini_only">Google Gemini المباشر فقط (AQ / AIza)</option>
-        </select>
-      </div>
-      <div style="grid-column:1/-1">
-        <label>مفتاح OpenRouter المدفوع</label>
-        <input id="mOrKey" type="password" class="en" placeholder="sk-or-v1-...">
-      </div>
-      <div style="grid-column:1/-1">
-        <label>مفتاح Google Gemini المباشر المدفوع</label>
-        <input id="mGemKey" type="password" class="en" placeholder="AQ... أو AIza...">
-      </div>
-      <div>
-        <label>الموديل الأساسي (OpenRouter)</label>
-        <select id="mOrPrimary">
-          <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview (1.23s - الأسرع)</option>
-          <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (1.35s - الأوفر)</option>
-          <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B (1.43s)</option>
-          <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (1.50s)</option>
-          <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini (1.84s)</option>
-        </select>
-      </div>
-      <div>
-        <label>البديل الأول (OpenRouter)</label>
-        <select id="mOrFallback1">
-          <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (1.35s - الأوفر)</option>
-          <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview (1.23s)</option>
-          <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B (1.43s)</option>
-          <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini (1.84s)</option>
-        </select>
-      </div>
-      <div>
-        <label>موديل Gemini المباشر الأساسي</label>
-        <select id="mGemPrimary">
-          <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (4.2s - ثابت 14/15)</option>
-          <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview (4.5s)</option>
-          <option value="gemini-3.5-flash">gemini-3.5-flash</option>
-        </select>
-      </div>
-      <div>
-        <label>موديل الصور والرسومات (OCR)</label>
-        <input id="mOrVis" class="en">
+
+    <div class="card" style="padding:14px;margin-bottom:12px;background:var(--surface2)">
+      <div class="between">
+        <div>
+          <b style="font-size:14px">إصدار التطبيق</b>
+          <div class="mut">My Exam Pro · v57</div>
+        </div>
+        <span class="badge grn">جاهز للعمل</span>
       </div>
     </div>
 
-    <div class="admin-box">
-      <div class="between">
-        <b>تقرير الاستهلاك (للأدمن فقط)</b>
-        <button class="btn sm sec" id="btnResetCost" style="padding:3px 9px;font-size:11.5px">تصفير</button>
+    <details id="advSettingsDetails" style="margin-top:6px">
+      <summary style="padding:8px 4px">إعدادات متقدمة (المحرك والمفاتيح)</summary>
+      <div class="grid2" style="margin-top:8px">
+        <div style="grid-column:1/-1">
+          <label for="mEngineMode">وضع التشغيل</label>
+          <select id="mEngineMode">
+            <option value="dual_auto">تلقائي مدمج (سريع + احتياطي تلقائي)</option>
+            <option value="openrouter_only">OpenRouter فقط</option>
+            <option value="gemini_only">Google Gemini المباشر فقط</option>
+          </select>
+        </div>
+        <div style="grid-column:1/-1">
+          <label for="mOrKey">مفتاح OpenRouter</label>
+          <input id="mOrKey" type="password" class="en" placeholder="sk-or-v1-...">
+        </div>
+        <div style="grid-column:1/-1">
+          <label for="mGemKey">مفتاح Google Gemini المباشر</label>
+          <input id="mGemKey" type="password" class="en" placeholder="AQ... أو AIza...">
+        </div>
+        <div>
+          <label for="mOrPrimary">الموديل الأساسي</label>
+          <select id="mOrPrimary">
+            <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview</option>
+            <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option>
+            <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B</option>
+            <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
+            <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini</option>
+          </select>
+        </div>
+        <div>
+          <label for="mOrFallback1">البديل الأول</label>
+          <select id="mOrFallback1">
+            <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option>
+            <option value="google/gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview</option>
+            <option value="openai/gpt-oss-120b">OpenAI GPT-OSS-120B</option>
+            <option value="openai/gpt-4o-mini">OpenAI GPT-4o Mini</option>
+          </select>
+        </div>
+        <div>
+          <label for="mGemPrimary">موديل Gemini المباشر</label>
+          <select id="mGemPrimary">
+            <option value="gemini-flash-lite-latest">gemini-flash-lite-latest</option>
+            <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
+            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+          </select>
+        </div>
+        <div>
+          <label for="mOrVis">موديل الصور والرسومات (OCR)</label>
+          <input id="mOrVis" class="en">
+        </div>
       </div>
-      <div class="admin-grid" id="adminCostGrid"></div>
-    </div>
+
+      <div class="admin-box">
+        <div class="between">
+          <b>تقرير الاستهلاك</b>
+          <button class="btn sm sec" id="btnResetCost" style="padding:3px 9px;font-size:11.5px">تصفير</button>
+        </div>
+        <div class="admin-grid" id="adminCostGrid"></div>
+      </div>
+    </details>
 
     <button class="btn" id="saveSettingsBtn" style="margin-top:14px">حفظ الإعدادات</button>
   </div>
@@ -162,6 +196,7 @@
 <script src="js/views/quiz-runner.js"></script>
 <script src="js/views/exam-weapons.js"></script>
 <script src="js/features/tutor-agent.js"></script>
+<script src="js/features/slide-notes.js"></script>
 <script src="js/features/lightbox.js"></script>
 <script src="js/features/term-popover.js"></script>
 <script src="js/app/chrome.js"></script>
