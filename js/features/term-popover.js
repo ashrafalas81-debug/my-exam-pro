@@ -69,7 +69,7 @@ async function showTermPopover(text, cardId, anchorRect) {
   if ($('#tpAskTutor') && card) {
     $('#tpAskTutor').onclick = () => {
       closeTermPopover();
-      $('#imgLightbox')?.remove();
+      if (typeof closeImageLightbox === 'function') closeImageLightbox();
       openTutorForCard(card.id, `ممكن تشرحلي الجزء ده بالتفصيل وبمثال بسيط: "${clean}"`);
     };
   }
@@ -151,7 +151,7 @@ function handleTextSelection() {
   if ($('#selAskBtn')) $('#selAskBtn').onclick = () => {
     window.getSelection()?.removeAllRanges();
     closeSelectionBar();
-    $('#imgLightbox')?.remove();
+    if (typeof closeImageLightbox === 'function') closeImageLightbox();
     openTutorForCard(cardId, `مش فاهم السطر ده، ممكن تشرحهولي ببساطة: "${txt}"`);
   };
 }

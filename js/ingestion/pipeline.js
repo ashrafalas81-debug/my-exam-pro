@@ -184,7 +184,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
 
     const stageSig = stageSlides.map(x => `${x.lecId}:${x.n}:${x.t.length}`).join('|');
     const stageHash = fastHash(`st_${stIdx}_${pace}`, new TextEncoder().encode(stageSig).buffer);
-    const cacheKey = `eng_v55_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
+    const cacheKey = `eng_v61_${isPastExam ? 'ex_' : ''}${pace}_${stageHash}`;
     let stageData = forceFresh ? null : await DB.get(cacheKey);
 
     if (stageData && Array.isArray(stageData.notes) && stageData.notes.length) {
@@ -332,13 +332,7 @@ async function runEngineering(sourceBasket, pastedText, enableOcr, forceFresh, i
   ];
   if (!summaries.length) throw new Error('لم يتم استخراج معلومات — حاول مرة أخرى.');
 
-  if (summaries.length >= 4) {
-    onProg(91, 'استخراج تريكات وفخاخ الامتحان...');
-    try {
-      const tRes = await callAI(PROMPT_EXAM_TRICKS(summaries), true, 2600, w => onProg(94, w), 22000);
-      (tRes.tricks || []).forEach((t, idx) => kb.tricks.push({ ...t, id: `ALL-trick-${idx}`, lecName: 'تريكة امتحان' }));
-    } catch {}
-  }
+  // v60: Exam tricks are now embedded directly inside each high-yield card of «إنقاذ ليلة الامتحان»
   onProg(100, 'خطة المذاكرة جاهزة!');
   const title = sources.length === 1 ? sources[0].name : `${sources[0].name} (+${sources.length - 1})`;
   return { title, lectures, rawSlides, slideImgs, pdfBinKeys, kb, cards: buildUnifiedCards(kb), ocrStats };

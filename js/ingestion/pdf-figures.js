@@ -149,27 +149,6 @@ async function extractRealSpotterImage(page, precomputedBoxes = null) {
   }
 }
 
-async function renderPageThumb(page, cropBottomRatio = 0) {
-  const vp = page.getViewport({ scale: 0.72 });
-  const c = document.createElement('canvas');
-  c.width = vp.width;
-  c.height = vp.height;
-  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-  let out;
-  if (cropBottomRatio > 0) {
-    const c2 = document.createElement('canvas');
-    c2.width = vp.width;
-    c2.height = Math.max(80, Math.round(vp.height * (1 - cropBottomRatio)));
-    c2.getContext('2d').drawImage(c, 0, 0, vp.width, c2.height, 0, 0, vp.width, c2.height);
-    out = c2.toDataURL('image/jpeg', 0.62);
-    c2.width = 0; c2.height = 0;
-  } else {
-    out = c.toDataURL('image/jpeg', 0.62);
-  }
-  c.width = 0; c.height = 0;
-  return out;
-}
-
 function fileToThumbDataUrl(file, maxDim = 680, quality = 0.62) {
   return new Promise((res) => {
     const img = new Image(), url = URL.createObjectURL(file);

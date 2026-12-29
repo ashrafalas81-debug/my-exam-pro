@@ -50,12 +50,13 @@ document.addEventListener('click', e => {
 // Single consolidated global keyboard shortcut listener
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if ($('#imgLightbox')) { $('#imgLightbox').remove(); return; }
+    if ($('#imgLightbox')) { closeImageLightbox(); return; }
     if (popEl) { closeTermPopover(); return; }
     if (activeTutorCard) { closeTutorOverlay(); return; }
     if (activeQuiz && activeQuiz.showInfo) { activeQuiz.showInfo = false; renderActiveQuiz(); return; }
     if (activeQuiz && activeQuiz.showSubmitConfirm) { activeQuiz.showSubmitConfirm = false; renderActiveQuiz(); return; }
     if (activeQuiz && activeQuiz.showQuizJump) { activeQuiz.showQuizJump = false; renderActiveQuiz(); return; }
+    if (typeof activeRescue !== 'undefined' && activeRescue && activeRescue.showJump) { activeRescue.showJump = false; renderActiveRescue(); return; }
     if (activeGroup && activeGroup.showJump) { activeGroup.showJump = false; renderActiveGroup(); return; }
     $('#settingsModal')?.classList.add('hide');
     $('#exitModal')?.classList.add('hide');
@@ -63,7 +64,18 @@ document.addEventListener('keydown', e => {
   }
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
-  if (activeGroup && activeGroup.mode === 'card') {
+  if (typeof activeRescue !== 'undefined' && activeRescue && !activeRescue.done) {
+    if (activeRescue.step === 'quiz' && ['1', '2', '3', '4'].includes(e.key)) {
+      const b = document.querySelector(`[data-ropt="${+e.key - 1}"]`);
+      if (b && !b.disabled) b.click();
+    } else if (e.key === 'Enter' || e.key === 'ArrowLeft') {
+      const nx = $('#btnRToQuiz') || $('#rNext') || $('#rFinish');
+      if (nx && !nx.disabled) nx.click();
+    } else if (e.key === 'ArrowRight') {
+      const pv = $('#rPrev');
+      if (pv && !pv.disabled) pv.click();
+    }
+  } else if (activeGroup && activeGroup.mode === 'card') {
     if (e.key === 'ArrowLeft') { const nx = $('#gNext'); if (nx && !nx.disabled) nx.click(); }
     else if (e.key === 'ArrowRight') { const pv = $('#gPrev'); if (pv && !pv.disabled) pv.click(); }
     else if (e.key.toLowerCase() === 'f') { $('#btnFlag')?.click(); }
@@ -86,7 +98,7 @@ document.addEventListener('keydown', e => {
 // Touch Swipe Gestures (Only deliberate quick flicks — NEVER triggers while selecting text!)
 let swipeX0 = 0, swipeY0 = 0, swipeT0 = 0, swipeActive = false;
 document.addEventListener('touchstart', e => {
-  if (!activeGroup && (!activeQuiz || activeQuiz.done)) return;
+  if (!activeGroup && (!activeQuiz || activeQuiz.done) && (typeof activeRescue === 'undefined' || !activeRescue || activeRescue.done)) return;
   if (e.target.closest('.q-nav, .tbl, .shelves, .tutor-overlay, .ref-sheet-bg, .modal-bg, .img-lightbox, .term-popover, .sel-float-bar, .en-block, .ar-explain, .q-text, .opt')) return;
   if (window.getSelection && !window.getSelection().isCollapsed) return;
   if (e.touches.length !== 1) return;
@@ -106,7 +118,10 @@ document.addEventListener('touchend', e => {
   const dy = e.changedTouches[0].clientY - swipeY0;
   if (dt > 420 || Math.abs(dx) < 88 || Math.abs(dx) < Math.abs(dy) * 1.7) return;
 
-  if (activeGroup && activeGroup.mode === 'card' && !activeGroup.showJump) {
+  if (typeof activeRescue !== 'undefined' && activeRescue && !activeRescue.done && !activeRescue.showJump) {
+    const btn = dx > 0 ? ($('#btnRToQuiz') || $('#rNext') || $('#rFinish')) : $('#rPrev');
+    if (btn && !btn.disabled) btn.click();
+  } else if (activeGroup && activeGroup.mode === 'card' && !activeGroup.showJump) {
     const btn = dx > 0 ? $('#gNext') : $('#gPrev');
     if (btn && !btn.disabled) btn.click();
   } else if (activeQuiz && !activeQuiz.done && !activeQuiz.showInfo && !activeQuiz.showSubmitConfirm && !activeQuiz.showQuizJump) {
@@ -124,7 +139,7 @@ $('#brandBtn').onclick = () => {
   }
   if (quizTimerId) { clearInterval(quizTimerId); quizTimerId = null; }
   if (studyTimerId) { clearInterval(studyTimerId); studyTimerId = null; }
-  saveState(true); activeGroup = null; activeQuiz = null;
+  saveState(true); activeGroup = null; activeQuiz = null; if (typeof resetRescueRuntime === 'function') resetRescueRuntime();
   document.body.classList.remove('fs-mode');
   goView('upload');
 };
@@ -142,7 +157,7 @@ function pushAppGuardState() {
 
 window.addEventListener('popstate', () => {
   // 1. Close any open overlay/modal first
-  if ($('#imgLightbox')) { $('#imgLightbox').remove(); pushAppGuardState(); return; }
+  if ($('#imgLightbox')) { closeImageLightbox(); pushAppGuardState(); return; }
   if (popEl) { closeTermPopover(); pushAppGuardState(); return; }
   if (activeTutorCard) { closeTutorOverlay(); pushAppGuardState(); return; }
   if ($('#settingsModal') && !$('#settingsModal').classList.contains('hide')) { $('#settingsModal').classList.add('hide'); pushAppGuardState(); return; }
@@ -157,6 +172,13 @@ window.addEventListener('popstate', () => {
     if (activeQuiz.showQuizJump) { activeQuiz.showQuizJump = false; renderActiveQuiz(); return; }
     if (activeQuiz.done) { activeQuiz = null; S.savedQuiz = null; saveState(true); render(); return; }
     exitQuizToView();
+    return;
+  }
+  if (typeof activeRescue !== 'undefined' && activeRescue) {
+    pushAppGuardState();
+    if (activeRescue.showJump) { activeRescue.showJump = false; renderActiveRescue(); return; }
+    if (activeRescue.done) { activeRescue = null; render(); return; }
+    exitRescueToPicker();
     return;
   }
   if (activeGroup) {
@@ -191,12 +213,12 @@ window.addEventListener('popstate', () => {
 });
 
 (async () => {
-  const sc = await DB.get('cfg_v31_dual'); if (sc && (sc.orKey || sc.gemKey)) cfg = { ...DEFAULT_CFG, ...sc };
+  const sc = await DB.get('cfg_v62_gem'); if (sc && (sc.orKey || sc.gemKey)) cfg = { ...DEFAULT_CFG, ...sc };
   const au = await DB.get('admin_usage_v25'); if (au) adminUsage = { ...adminUsage, ...au };
   const ws = await DB.get('workspaces_v25'); if (Array.isArray(ws)) workspaces = ws;
   const cws = await DB.get('current_ws_v25'); if (cws) currentWsId = cws;
   const ss = await DB.get('state_v25'); if (ss && Array.isArray(ss.cards)) S = { ...S, ...ss };
-  await Promise.all([loadTutorChatsFromDB(), loadTermCache(), loadSlideNotesFromDB()]);
+  await Promise.all([loadTutorChatsFromDB(), loadTermCache(), (typeof loadRescueFromDB === 'function' ? loadRescueFromDB() : Promise.resolve())]);
   if (!Array.isArray(S.examHistory)) S.examHistory = [];
 
   // Restore exact last screen / active study card / active quiz automatically
@@ -229,3 +251,9 @@ window.addEventListener('popstate', () => {
 
 window.addEventListener('offline', () => showToast('أنت غير متصل بالإنترنت — يمكنك مراجعة محاضراتك المحفوظة', 'err'));
 window.addEventListener('online', () => showToast('عاد الاتصال بالإنترنت', 'ok'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && activeQuiz && !activeQuiz.done) saveState(true);
+});
+window.addEventListener('pagehide', () => {
+  if (activeQuiz && !activeQuiz.done) saveState(true);
+});

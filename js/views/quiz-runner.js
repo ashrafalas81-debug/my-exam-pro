@@ -9,18 +9,26 @@ const diffBadgeHtml = d => {
 const fmtSec = s => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
 function syncQuizSec() {
   if (!activeQuiz || !activeQuiz.useTimer) return;
-  if (!activeQuiz.startedAt) activeQuiz.startedAt = Date.now();
   if (!activeQuiz.totalSec) activeQuiz.totalSec = activeQuiz.qs.length * 50;
-  activeQuiz.sec = Math.max(0, activeQuiz.totalSec - Math.floor((Date.now() - activeQuiz.startedAt) / 1000));
+  if (typeof activeQuiz.sec !== 'number' || Number.isNaN(activeQuiz.sec)) {
+    activeQuiz.sec = activeQuiz.totalSec;
+  }
+  activeQuiz.sec = Math.max(0, Math.floor(activeQuiz.sec));
 }
 function startQuizTimer() {
   if (quizTimerId) clearInterval(quizTimerId);
   syncQuizSec();
-  if (activeQuiz.sec === 0) { finishQuiz(); return; }
+  // Never auto-fail immediately on resume with 00:00 before student even sees the question!
+  if (activeQuiz.sec <= 0) {
+    activeQuiz.sec = Math.min(60, activeQuiz.qs.length * 5);
+  }
   quizTimerId = setInterval(() => {
-    if (!activeQuiz || activeQuiz.done) { clearInterval(quizTimerId); return; }
-    syncQuizSec();
-    const el = $('#qTimerEl'); if (el) el.innerHTML = `${IC.clock('sm')} <span>${fmtSec(activeQuiz.sec)}</span>`;
+    if (!activeQuiz || activeQuiz.done || document.hidden) return;
+    activeQuiz.sec = Math.max(0, (activeQuiz.sec || 0) - 1);
+    activeQuiz.usedSec = (activeQuiz.usedSec || 0) + 1;
+    const el = $('#qTimerEl');
+    if (el) el.innerHTML = `${IC.clock('sm')} <span>${fmtSec(activeQuiz.sec)}</span>`;
+    if (activeQuiz.usedSec % 5 === 0) saveState();
     if (activeQuiz.sec === 0) finishQuiz();
   }, 1000);
 }
@@ -46,7 +54,7 @@ function renderActiveQuiz() {
   if (az.done) {
     document.body.classList.remove('fs-mode');
     const okN = az.qs.filter(q => q.ok).length;
-    const pct = Math.round((okN / az.qs.length) * 100);
+    const pct = az.qs.length ? Math.round((okN / az.qs.length) * 100) : 0;
     const wrong = az.qs.filter(q => !q.ok);
     const isMaster = az.type === 'master';
     const grade = pct >= 85 ? 'امتياز' : (pct >= 75 ? 'جيد جداً' : (pct >= 65 ? 'جيد' : (pct >= 50 ? 'مقبول' : 'راسب')));
@@ -135,7 +143,7 @@ function renderActiveQuiz() {
         <div class="q-text" style="font-size:15.5px;margin-top:8px">${esc(w.q)}</div>
         ${!w.ok ? `<div class="mut" style="margin-bottom:6px">إجابتك: <b style="color:var(--red)">${esc(userTxt)}</b></div>` : ''}
         <div class="fb ok"><b>الإجابة الصحيحة:</b> <bdi class="en-inline">${esc(rightTxt)}</bdi><div style="margin-top:4px">${fmtAr(w.why)}</div></div>
-        ${ref ? `<div class="flex" style="margin-top:10px"><button class="btn sm soft" data-ask-card="${ref.id}">${IC.msg('sm')} <span>اسأل الـ Tutor عن النقطة دي</span></button></div>` : ''}
+        ${ref ? `<div class="flex" style="margin-top:10px"><button class="btn sm soft" data-ask-card="${ref.id}">${IC.msg('sm')} <span>اسأل</span></button></div>` : ''}
       </div>`;
     }).join('') : '<div class="card mut" style="text-align:center">ممتاز! لا توجد أخطاء في هذا الاختبار.</div>'}`;
 
@@ -149,7 +157,7 @@ function renderActiveQuiz() {
 
   document.body.classList.add('fs-mode');
   const q = az.qs[az.i], opts = q.k === 'tf' ? ['True', 'False'] : q.o, ltrs = ['A','B','C','D'];
-  const answered = q.pick !== null, locked = az.immediate && answered, right = q.k === 'tf' ? (q.a ? 0 : 1) : q.a;
+  const answered = isQAnswered(q), locked = az.immediate && answered, right = q.k === 'tf' ? (q.a ? 0 : 1) : q.a;
   const ref = S.cards.find(c => c.id === q.cardId);
 
   const isRealExam = az.type === 'master';
@@ -166,7 +174,7 @@ function renderActiveQuiz() {
     <div class="fs-bar">
       <button class="btn sm sec" id="btnQExit">${IC.arrowR('sm')} <span>خروج</span></button>
       <div class="flex">
-        <span class="badge ${isRealExam ? 'red' : 'pri'}">${isRealExam ? `امتحان حقيقي · Exam ${az.masterIdx + 1}` : 'تدريب متسلسل'}</span>
+        <span class="badge ${isRealExam ? 'red' : 'pri'}">${isRealExam ? 'امتحان حقيقي' : 'تدريب ذكي'}</span>
         <button type="button" class="jump-pill" id="btnJumpQuiz" title="انتقال لأي سؤال جاهز"><b>${az.i + 1}</b> / ${totalExpected} ▾</button>
       </div>
       ${az.useTimer ? `<span class="timer ${isRealExam ? 'exam-mode' : ''}" id="qTimerEl">${IC.clock('sm')} <span>${fmtSec(az.sec)}</span></span>` : `<span class="badge">${ref ? `Slide ${ref.slide}` : (q.k==='tf'?'T/F':'MCQ')}</span>`}
@@ -182,7 +190,7 @@ function renderActiveQuiz() {
           ${!isRealExam ? `
             <div class="between" style="margin-bottom:10px">
               <div class="flex">
-                <button class="btn sm ${az.showInfo ? '' : 'soft'}" id="btnHelpInfo">${IC.book('sm')} <span>${az.showInfo ? 'إخفاء كارت الشرح' : 'كارت المعلومة الكامل'}</span></button>
+                <button class="btn sm ${az.showInfo ? '' : 'soft'}" id="btnHelpInfo">${IC.book('sm')} <span>${az.showInfo ? 'إخفاء الشرح' : 'كارت الشرح'}</span></button>
                 <button class="btn sm sec" id="btnHelpMean">${IC.msg('sm')} <span>فهمني السؤال</span></button>
               </div>
               ${ref ? `<span class="mut" style="font-size:11.5px">${esc(ref.lecName)} · Slide ${ref.slide}</span>` : ''}
@@ -240,14 +248,14 @@ function renderActiveQuiz() {
       <button class="btn sm sec" id="qPrev" ${az.i===0?'disabled':''}>${IC.arrowR('sm')} <span>السابق</span></button>
       ${(az.i + 1 < az.qs.length || hasMoreSeq)
         ? `<button class="btn sm" id="qNext"><span>${(az.i + 1 >= az.qs.length && hasMoreSeq) ? 'جاري تجهيز السؤال التالي...' : 'التالي'}</span> ${IC.arrowL('sm')}</button>`
-        : `<button class="btn sm ${isRealExam ? 'red' : 'grn'}" id="qSub">${IC.flag('sm')} <span>${isRealExam ? 'تسليم الامتحان' : 'إنهاء التدريب وعرض النتيجة'}</span></button>`}
+        : `<button class="btn sm ${isRealExam ? 'red' : 'grn'}" id="qSub">${IC.flag('sm')} <span>${isRealExam ? 'تسليم الامتحان' : 'إنهاء وعرض النتيجة'}</span></button>`}
     </div>
   </div>
   ${!isRealExam && az.showInfo ? `
     <div class="ref-sheet-bg" id="refSheetBg">
       <div class="ref-sheet-box anim-in">
         <div class="ref-sheet-head">
-          <b class="flex" style="font-size:14.5px">${IC.book('sm')} <span>كارت المعلومة الكامل</span></b>
+          <b class="flex" style="font-size:14.5px">${IC.book('sm')} <span>كارت الشرح</span></b>
           <button class="btn sm sec" id="btnCloseRefSheet">${IC.x('sm')} <span>العودة للسؤال</span></button>
         </div>
         ${ref ? renderColorCard(ref) : '<div class="card mut">موضحة في التفسير.</div>'}
@@ -261,8 +269,8 @@ function renderActiveQuiz() {
     <div class="modal-bg" id="subConfirmBg">
       <div class="modal-box anim-in" style="text-align:center;max-width:400px">
         <div class="exit-ic">${IC.flag('lg')}</div>
-        <h2>تأكيد تسليم ورقة الامتحان</h2>
-        <p class="mut">راجع ملخص إجاباتك قبل إنهاء اللجنة نهائياً:</p>
+        <h2>تأكيد التسليم</h2>
+        <p class="mut">ملخص إجاباتك قبل الإنهاء:</p>
         <div class="submit-stats">
           <div class="submit-stat"><b style="color:var(--grn)">${ansC}</b><small>تمت الإجابة</small></div>
           <div class="submit-stat"><b style="color:${unansC ? 'var(--red)' : 'var(--mut)'}">${unansC}</b><small>بدون إجابة</small></div>
@@ -349,11 +357,11 @@ function finishQuiz() {
     }
     if (!q.ok && q.cardId && !S.wrongIds.includes(q.cardId)) S.wrongIds.push(q.cardId);
   });
-  if (activeQuiz.startedAt) {
-    activeQuiz.usedSec = Math.max(1, Math.floor((Date.now() - activeQuiz.startedAt) / 1000));
+  if (!activeQuiz.usedSec && activeQuiz.totalSec) {
+    activeQuiz.usedSec = Math.max(1, activeQuiz.totalSec - (activeQuiz.sec || 0));
   }
   if (activeQuiz.type === 'master') {
-    const pct = Math.round((activeQuiz.qs.filter(q => q.ok).length / activeQuiz.qs.length) * 100);
+    const pct = activeQuiz.qs.length ? Math.round((activeQuiz.qs.filter(q => q.ok).length / activeQuiz.qs.length) * 100) : 0;
     const grade = pct >= 85 ? 'امتياز' : (pct >= 75 ? 'جيد جداً' : (pct >= 65 ? 'جيد' : (pct >= 50 ? 'مقبول' : 'راسب')));
     if (!Array.isArray(S.examHistory)) S.examHistory = [];
     S.examHistory.unshift({

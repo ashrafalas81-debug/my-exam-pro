@@ -49,20 +49,19 @@ function getCardPartIndex(cardId) {
 
 function viewExamsList() {
   const gCount = getGroupCount(S.cards.length);
-  const visualCount = S.cards.filter(c => S.slideImgs && S.slideImgs[`${c.lec}_${c.slide}`]).length;
   const pastHistory = Array.isArray(S.examHistory) ? S.examHistory : [];
 
   $('#app').innerHTML = `
   <div class="anim-in">
     <div class="view-head">
-      <div class="flex" style="font-size:20px;font-weight:900">${IC.trophy('sm')} <span>لجنة الامتحان الحقيقي</span></div>
+      <div class="flex" style="font-size:20px;font-weight:900">${IC.trophy('sm')} <span>الامتحان الحقيقي</span></div>
     </div>
 
     <div class="card">
       <div class="between" style="margin-bottom:8px">
         <div>
-          <h2>تجهيز ورقة الامتحان</h2>
-          <p class="mut">ترتيب مخلوط، عد تنازلي حقيقي، بدون تلميحات أو أرقام سلايدات، وتقرير تشخيصي لنقاط الضعف بعد التسليم.</p>
+          <h2>إعداد الامتحان</h2>
+          <p class="mut">أسئلة عشوائية بعد تنازلي بدون تلميحات، مع تقرير ضعف بعد التسليم.</p>
         </div>
         
       </div>
@@ -81,9 +80,9 @@ function viewExamsList() {
         </div>
 
         <div>
-          <label>منهجية وتدرج الصعوبة</label>
+          <label>مستوى الصعوبة</label>
           <select id="exDiff">
-            <option value="mix" selected>ميكس متدرج (فاينل حقيقي: 25% سهل · 45% متوسط · 30% صعب)</option>
+            <option value="mix" selected>متدرج (سهل ← متوسط ← صعب)</option>
             <option value="easy">سهل (تثبيت التعريفات والأساسيات المباشرة)</option>
             <option value="medium">متوسط (فهم الآليات والمقارنات والتطبيق)</option>
             <option value="hard">صعب (مستوى دكاترة · Cases · EXCEPT · ربط عميق)</option>
@@ -100,7 +99,7 @@ function viewExamsList() {
         </div>
 
         <div style="grid-column:1/-1">
-          <label>تشكيلة أنواع الأسئلة</label>
+          <label>نوع الأسئلة</label>
           <select id="exType">
             <option value="mix" selected>فاينل شامل (MCQ + توصيل Matching + صح وغلط)</option>
             <option value="mcq">اختيارات (MCQ) فقط</option>
@@ -112,7 +111,7 @@ function viewExamsList() {
 
       <div id="exBlueprintBox" class="bp-preview"></div>
 
-      <button class="btn" id="btnStartRealExam" style="margin-top:14px;background:var(--ink);color:var(--bg)">${IC.trophy('sm')} <span>دخول لجنة الامتحان الآن</span></button>
+      <button class="btn dark-cta" id="btnStartRealExam" style="margin-top:14px">${IC.trophy('sm')} <span>ابدأ الامتحان</span></button>
       <div id="exMsg" class="mut" style="margin-top:8px;text-align:center"></div>
     </div>
 
@@ -158,11 +157,11 @@ function viewExamsList() {
 
     const subset = pickBalancedExamCards(scope, count);
     if (!subset.length) { showToast('لا توجد نقاط كافية لهذا النطاق', 'err'); return; }
-    const realCount = Math.min(count, Math.max(5, subset.length));
+    const realCount = Math.min(count, subset.length);
 
     const btn = $('#btnStartRealExam');
     btn.disabled = true;
-    $('#exMsg').innerHTML = `<div class="gen-loader"><span class="gen-spinner"></span><span>جاري طباعة ورقة الامتحان (${realCount} سؤال)...</span></div>`;
+    $('#exMsg').innerHTML = `<div class="gen-loader"><span class="gen-spinner"></span><span>جاري تجهيز الامتحان (${realCount} سؤال)...</span></div>`;
 
     try {
       const markedSub = markFigureCards(subset);

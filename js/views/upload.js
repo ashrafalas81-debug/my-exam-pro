@@ -4,8 +4,8 @@ function viewUpload() {
   $('#app').innerHTML = `
   <div id="uploadCard" class="card anim-in">
     <div style="margin-bottom:16px">
-      <h1>ارفع مذكرتك أو امتحاناتك</h1>
-      <p class="mut">أضف ملفات PDF أو PowerPoint أو صور المحاضرات لتجهيز خطة المراجعة والاختبارات.</p>
+      <h1>ارفع محاضراتك</h1>
+      <p class="mut">حوّل السلايدات أو الصور لكروت شرح ومراجعة وأسئلة امتحان.</p>
     </div>
 
     <div class="dropzone" id="dz">
@@ -18,13 +18,13 @@ function viewUpload() {
     <div id="srcList" class="src-list"></div>
     <div id="budgetWrap"></div>
 
-    <label class="chk-row" style="margin-top:10px"><input type="checkbox" id="chkOcr" checked><span>اقرأ الصور والرسومات في السلايدات (أبطأ وأغلى)</span></label>
+    <label class="chk-row" style="margin-top:10px"><input type="checkbox" id="chkOcr" checked><span>قراءة النص من الصور والرسومات داخل السلايدات</span></label>
 
     <details style="margin-top:8px">
       <summary>${IC.plus('sm')} <span>لصق نص مباشر أو خيارات إضافية</span></summary>
       <div style="margin-top:8px">
         <textarea id="pasteTxt" placeholder="الصق هنا أي ملخص أو أسئلة امتحان سابق..."></textarea>
-        <label class="chk-row"><input type="checkbox" id="chkExam"><span><b>وضع الامتحان السابق:</b> تحويل الأسئلة لكروت شرح وإجابة</span></label>
+        <label class="chk-row"><input type="checkbox" id="chkExam"><span>وضع الامتحان السابق (تحويل الأسئلة لشرح وإجابة)</span></label>
         <label class="chk-row"><input type="checkbox" id="chkFresh"><span>إعادة التجهيز من البداية</span></label>
       </div>
     </details>
@@ -39,9 +39,8 @@ function viewUpload() {
     <div class="proc-msg" id="pMsg">جاري قراءة المحاضرة وتجهيز خطة المذاكرة...</div>
     <div class="proc-steps" id="procSteps">
       <div class="proc-step active" data-pstep="1"><i>1</i><span>قراءة الملف</span></div>
-      <div class="proc-step" data-pstep="2"><i>2</i><span>تحليل الشرائح</span></div>
-      <div class="proc-step" data-pstep="3"><i>3</i><span>صور ومقارنات</span></div>
-      <div class="proc-step" data-pstep="4"><i>4</i><span>جاهز للبدء</span></div>
+      <div class="proc-step" data-pstep="2"><i>2</i><span>تجهيز الشرح</span></div>
+      <div class="proc-step" data-pstep="3"><i>3</i><span>جاهز للبدء</span></div>
     </div>
     <div class="proc-timer-pill" id="procTimerPill">${IC.clock('sm')} <span id="procElapsed">00:00</span></div>
   </div>`;
@@ -145,7 +144,7 @@ function viewUpload() {
       $('#pMsg').textContent = msg;
       $('#pPct').textContent = `${pct}%`;
       $('#pBar').style.width = pct + '%';
-      const curStep = pct >= 99 ? 4 : (pct >= 88 ? 3 : (pct >= 36 ? 2 : 1));
+      const curStep = pct >= 99 ? 3 : (pct >= 35 ? 2 : 1);
       document.querySelectorAll('[data-pstep]').forEach(st => {
         const n = +st.dataset.pstep;
         st.classList.toggle('done', n < curStep || pct >= 100);

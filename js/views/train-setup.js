@@ -89,14 +89,14 @@ function viewTrainSetup() {
   $('#app').innerHTML = `
   <div class="anim-in">
     <div class="view-head">
-      <div class="flex" style="font-size:20px;font-weight:900">${IC.target('sm')} <span>التدريب الذكي المتسلسل</span></div>
+      <div class="flex" style="font-size:20px;font-weight:900">${IC.target('sm')} <span>التدريب الذكي</span></div>
     </div>
 
     <div class="card">
       <div class="between">
         <div>
-          <h2>مراجعة معلومة بمعلومة بالأسئلة</h2>
-          <p class="mut">كل كارت شرح يتحول لسؤال بنفس تسلسل المحاضرة بالظبط — ومع أي سؤال تقدر تفتح <b>كارت الشرح الكامل</b> بتاعه فوراً.</p>
+          <h2>أسئلة بنفس تسلسل المحاضرة</h2>
+          <p class="mut">تقدر تفتح كارت الشرح أو معنى السؤال أثناء الحل.</p>
         </div>
         <span class="badge pri">تغطية ${covPct}%</span>
       </div>
@@ -137,7 +137,7 @@ function viewTrainSetup() {
 
       <div id="covHint" class="slide-panel" style="margin-top:12px;font-size:13px"></div>
 
-      <button class="btn" id="btnStartCustom" style="margin-top:14px">${IC.bolt('sm')} <span>ابدأ التدريب المتسلسل الآن</span></button>
+      <button class="btn" id="btnStartCustom" style="margin-top:14px">${IC.bolt('sm')} <span>ابدأ التدريب</span></button>
       <div id="cMsg" class="mut" style="margin-top:8px;text-align:center"></div>
     </div>
   </div>`;

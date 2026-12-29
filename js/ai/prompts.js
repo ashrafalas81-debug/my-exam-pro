@@ -5,10 +5,10 @@ function detectTechnicalSlide(slideObj) {
   const txt = String(slideObj?.t || '');
   if (!txt) return false;
   let score = 0;
-  if (/(?:=|≈|≠|≤|≥|mean|median|mode|variance|std|standard deviation|p-?value|confidence interval|chi-?square|ANOVA|correlation|probability|odds ratio|risk ratio|sensitivity|specificity)/i.test(txt)) score += 2;
-  if (/(?:pathway|cascade|mechanism|innervat|origin|insertion|action potential|depolariz|repolariz|feedback|reflex|filtration|reabsorption|secretion|stroke volume|cardiac output)/i.test(txt)) score += 2;
-  if (/(?:\[Diagram\]:|\[Notes\]:|step\s*\d|formula|equation|sample|calculate|given|solution)/i.test(txt)) score += 1;
-  const numMatches = txt.match(/\d+(?:\.\d+)?%?/g) || [];
+  if (/(?:=|≈|≠|≤|≥|\bmean\b|\bmedian\b|\bmode\b|\bvariance\b|\bstd\b|\bstandard deviation\b|\bp-?value\b|\bconfidence interval\b|\bchi-?square\b|\bANOVA\b|\bcorrelation\b|\bprobability\b|\bodds ratio\b|\brisk ratio\b|\bsensitivity\b|\bspecificity\b)/i.test(txt)) score += 2;
+  if (/(?:\bpathway\b|\bcascade\b|\bmechanism\b|\binnervat|\borigin\b|\binsertion\b|\baction potential\b|\bdepolariz|\brepolariz|\bfeedback\b|\breflex\b|\bfiltration\b|\breabsorption\b|\bsecretion\b|\bstroke volume\b|\bcardiac output\b)/i.test(txt)) score += 2;
+  if (/(?:\[Diagram\]:|\[Notes\]:|\bstep\s*\d|\bformula\b|\bequation\b|\bsample\b|\bcalculate\b|\bgiven\b|\bsolution\b)/i.test(txt)) score += 1;
+  const numMatches = txt.match(/\b\d+(?:\.\d+)?%?\b/g) || [];
   if (numMatches.length >= 3) score += 1;
   return score >= 2;
 }
@@ -22,8 +22,13 @@ ${prevContext}
 RULES:
 - Keep STRICT slide order from first to last slide in this batch.
 - TABLE PRESERVATION: If a slide contains a structured comparison or classification table, preserve ALL key rows/categories concisely so no important classification, muscle group, or numerical range is dropped.
-- Keep English medical/scientific terms cleanly in English letters inside Arabic explanations (NO awkward parentheses around every term, NO Arabic transliteration of English words).
-- NEVER output markdown symbols (*, #, backticks).
+- Keep English medical/scientific terms cleanly in English letters inside Arabic explanations, ALWAYS leaving a space between Arabic words/articles and English words (write "الـ Mean" or "قيمة Mean", never "الـMean"). Keep stat expressions clean like "p < 0.05" or "r = 0.3". No awkward parentheses around every word, no Arabic transliteration.
+- STRUCTURE OF "ar" (CRITICAL FOR 1ST-YEAR STUDENTS — NEVER WRITE A WALL OF TEXT!):
+  Format "ar" with clean line breaks into 2-3 short scannable parts:
+  1) Start with: "الفكرة ببساطة: ..." (1-2 crystal-clear Egyptian Arabic sentences explaining the core idea as if teaching a complete beginner).
+  2) Add 2 to 3 crisp bullet lines starting with "• " for the key details/mechanism.
+  3) If helpful, add a short line: "مثال: ..." (real-life analogy or quick clinical example).
+  You may use **bold** sparingly for the 1-2 most important keywords. NEVER use # or backticks.
 - Return JSON ONLY:
 {
   "notes": [
@@ -34,7 +39,7 @@ RULES:
       "title": "Clear English Concept Title",
       "en": "Accurate English statement from the slide",
       "items": ["Optional clean bullet"],
-      "ar": "شرح مصري واضح ومباشر يفهم طالب أول مرة الفكرة بسرعة + مثال بسيط لو محتاج",
+      "ar": "الفكرة ببساطة: ...\n• نقطة مهمة 1\n• نقطة مهمة 2\nمثال: ...",
       "hi": true|false
     }
   ]
@@ -65,7 +70,7 @@ CRITICAL TECHNICAL RULES:
       "en": "Core formula, rule, anatomical structure, or pathway summary",
       "steps": ["Step 1 / Given / Input", "Step 2 / Formula or Pathway link", "Step 3 / Result or Output"],
       "example": "Concrete worked numerical calculation, clinical case, or physiological pathway example",
-      "ar": "شرح مصري مباشر وواضح للفكرة والقانون أو المسار من غير رغي",
+      "ar": "الفكرة ببساطة: شرح مصري واضح للقانون أو المسار لطالب سنة أولى\n• خطوة/معنى 1\n• خطوة/معنى 2",
       "exampleAr": "توضيح المثال أو المسألة بالمصري خطوة بخطوة عشان تبان في دماغ الطالب",
       "hi": true
     }
@@ -75,31 +80,6 @@ CRITICAL TECHNICAL RULES:
 TECHNICAL SLIDES:
 ${slides.map(s => `--- Slide ${s.n} ---
 ${s.t}`).join('\n')}`;
-
-const PROMPT_EXAM_TRICKS = (allSummaries) => `Generate 6 to 10 HIGH-YIELD EXAM TRICKS & TRAPS (تريكات الامتحان) from the syllabus below for a medical/physiotherapy student preparing for exams.
-CRITICAL RULES:
-- Focus on the most common exam traps, easily confused concepts, key numbers/timelines, or "if the question says X -> answer is Y, do NOT confuse with Z".
-- Keep each trick crisp, punchy, and scannable on mobile.
-- Keep ALL English medical/scientific terms cleanly in English letters without unnecessary parentheses.
-- NEVER output markdown symbols (*, #, backticks).
-- Return JSON ONLY:
-{
-  "tricks": [{
-    "title": "Short English Trap / Concept Name",
-    "cue": "لو السؤال قالك كذا... (صياغة الفخ في الامتحان)",
-    "answer": "الإجابة الصح والسبب في سطر واضح",
-    "dontConfuse": "متتلخبطش بينها وبين كذا لأن الفرق هو..."
-  }]
-}
-
-SYLLABUS:
-${(() => {
-  if (allSummaries.length <= 120) return allSummaries.join('\n');
-  const step = allSummaries.length / 120;
-  const sampled = [];
-  for (let i = 0; i < 120; i++) sampled.push(allSummaries[Math.floor(i * step)]);
-  return sampled.join('\n');
-})()}`;
 
 function buildExamBlueprint(count, difficulty = 'mix', qType = 'mix') {
   // 1. Exact Difficulty Quotas

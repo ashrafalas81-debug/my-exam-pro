@@ -74,7 +74,7 @@ function saveState(immediate = false) {
   if (immediate) persist();
   else saveDebounceId = setTimeout(persist, 350);
 }
-const saveCfg = () => DB.set('cfg_v31_dual', cfg);
+const saveCfg = () => DB.set('cfg_v62_gem', cfg);
 const saveAdminUsage = () => DB.set('admin_usage_v25', adminUsage);
 
 function goView(v) {
@@ -106,7 +106,7 @@ function loadWorkspace(id) {
   if (studyTimerId) { clearInterval(studyTimerId); studyTimerId = null; }
   clearTransientOverlays();
   currentWsId = id;
-  activeGroup = null; activeQuiz = null; prefetchedChecks = {};
+  activeGroup = null; activeQuiz = null; prefetchedChecks = {}; if (typeof resetRescueRuntime === 'function') resetRescueRuntime();
   S.lectures = Array.isArray(ws.data?.lectures) ? ws.data.lectures : [];
   S.studyPref = ws.data?.studyPref || { pace: 'normal', status: 'fresh', focusLec: 'all' };
   S.rawSlides = ws.data?.rawSlides || {};
@@ -154,7 +154,7 @@ function renderSidebar() {
       </details>` : ''}`;
 
   $('#sbUploadBtn').onclick = () => {
-    activeGroup = null; activeQuiz = null;
+    activeGroup = null; activeQuiz = null; if (typeof resetRescueRuntime === 'function') resetRescueRuntime();
     toggleSidebar(false); goView('upload');
   };
   body.querySelectorAll('[data-ws-open]').forEach(el => el.onclick = e => {
@@ -172,6 +172,6 @@ function renderSidebar() {
 }
 
 $('#sbNewBtn').onclick = () => {
-  activeGroup = null; activeQuiz = null;
+  activeGroup = null; activeQuiz = null; if (typeof resetRescueRuntime === 'function') resetRescueRuntime();
   toggleSidebar(false); goView('upload');
 };

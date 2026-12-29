@@ -1,5 +1,5 @@
-const CACHE = 'my-exam-pro-v57';
-const CDN_CACHE = 'my-exam-pro-cdn-v57';
+const CACHE = 'my-exam-pro-v62';
+const CDN_CACHE = 'my-exam-pro-cdn-v62';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -11,7 +11,7 @@ const ASSETS = [
   './css/01-base.css',
   './css/02-tutor.css',
   './css/03-study-ui.css',
-  './css/04-exam-weapons.css',
+  './css/04-exam-rescue.css',
   './js/secrets.js',
   './js/core/config.js',
   './js/core/utils.js',
@@ -33,9 +33,8 @@ const ASSETS = [
   './js/views/train-setup.js',
   './js/views/exams-setup.js',
   './js/views/quiz-runner.js',
-  './js/views/exam-weapons.js',
+  './js/views/exam-rescue.js',
   './js/features/tutor-agent.js',
-  './js/features/slide-notes.js',
   './js/features/lightbox.js',
   './js/features/term-popover.js',
   './js/app/chrome.js',

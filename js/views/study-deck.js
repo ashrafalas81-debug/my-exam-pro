@@ -60,10 +60,10 @@ function renderActiveGroup() {
     $('#app').innerHTML = `
     <div class="fs-bar">
       <button class="btn sm sec" id="gExit">${IC.arrowR('sm')} <span>رجوع</span></button>
-      <span class="badge pri">${IC.bolt('sm')} <span>سؤال تثبيت سريع</span></span>
+      <span class="badge pri">${IC.bolt('sm')} <span>سؤال سريع</span></span>
       <button class="btn sm soft" id="ckSkip"><span>تخطي</span> ${IC.arrowL('sm')}</button>
     </div>
-    <div class="ccard t-comp anim-in">
+    <div class="ccard anim-in">
       <div class="q-text">${esc(q.q)}</div>
       ${opts.map((o, idx) => `<button class="opt" data-cki="${idx}"><span class="opt-ltr">${q.k==='tf'?(idx===0?'T':'F'):ltrs[idx]}</span><span>${esc(o)}</span></button>`).join('')}
       <div id="ckFb"></div>
@@ -85,7 +85,7 @@ function renderActiveGroup() {
   }
 
   const c = g.cards[g.idx], isFlagged = S.flaggedIds.includes(c.id);
-  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -4 ? 'كراسة ملاحظاتي' : (g.gIdx === -3 ? 'تريكات الامتحان' : (g.gIdx === -2 ? 'نقاط الأخطاء' : 'المعلّمة')));
+  const titleLabel = g.gIdx >= 0 ? `الجزء ${g.gIdx + 1}` : (g.gIdx === -2 ? 'أخطائي' : 'المحفوظة');
   $('#app').innerHTML = `
   <div class="fs-shell">
     <div class="fs-bar">
@@ -102,9 +102,9 @@ function renderActiveGroup() {
     <div class="fs-body">${renderColorCard(c, false)}</div>
     <div class="fs-foot">
       <button class="btn sm sec" id="gPrev" ${g.idx===0?'disabled':''}>${IC.arrowR('sm')} <span>السابق</span></button>
-      <button class="btn sm" id="gNext">${(g.idx + 1) % 4 === 0 && g.idx + 1 < g.cards.length ? `<span>سؤال تثبيت سريع</span> ${IC.bolt('sm')}` : `<span>التالي</span> ${IC.arrowL('sm')}`}</button>
+      <button class="btn sm" id="gNext">${(g.idx + 1) % 4 === 0 && g.idx + 1 < g.cards.length ? `<span>سؤال سريع</span> ${IC.bolt('sm')}` : `<span>التالي</span> ${IC.arrowL('sm')}`}</button>
     </div>
-    <div class="kbd-hint">اختصارات: الأسهم للتنقل · F للحفظ · اضغط على أي صورة للتكبير</div>
+    <div class="kbd-hint">← → للتنقل · F للحفظ</div>
   </div>
   ${g.showJump ? `
     <div class="modal-bg" id="jumpDeckBg">

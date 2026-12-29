@@ -1,14 +1,19 @@
-/* ==================== VIEW 2: CLEAN 3-MODE MAIN HUB ==================== */
+/* ==================== MAIN HUB (4 CLEAR, BALANCED MODES) ==================== */
 function viewHub() {
   const resumeHtml = (S.savedQuiz ? `
     <div class="resume-banner">
-      <div class="flex">${IC.clock('sm')} <div><b>لديك ${S.savedQuiz.type === 'master' ? 'امتحان حقيقي' : 'تدريب ذكي'} غير مكتمل</b><div class="mut">السؤال ${S.savedQuiz.i + 1} من ${S.savedQuiz.qs.length}</div></div></div>
+      <div class="flex">${IC.clock('sm')} <div><b>${S.savedQuiz.type === 'master' ? 'امتحان' : 'تدريب'} غير مكتمل</b><div class="mut">السؤال ${S.savedQuiz.i + 1} من ${S.savedQuiz.qs.length}</div></div></div>
       <div class="flex"><button class="btn sm" id="btnResQ">استكمال</button><button class="btn sm sec" id="btnDropQ">إلغاء</button></div>
     </div>` : '') + (S.savedGroup ? `
     <div class="resume-banner">
-      <div class="flex">${IC.book('sm')} <div><b>لديك جلسة مذاكرة مفتوحة</b><div class="mut">الكارت ${S.savedGroup.idx + 1}</div></div></div>
+      <div class="flex">${IC.book('sm')} <div><b>جلسة مذاكرة مفتوحة</b><div class="mut">الكارت ${S.savedGroup.idx + 1}</div></div></div>
       <div class="flex"><button class="btn sm" id="btnResG">استكمال</button><button class="btn sm sec" id="btnDropG">إلغاء</button></div>
     </div>` : '');
+
+  const gCnt = getGroupCount(S.cards.length);
+  const doneG = Object.keys(S.groupDone).filter(k => +k < gCnt).length;
+  const donePct = gCnt ? Math.round((doneG / gCnt) * 100) : 0;
+  const lecCnt = S.lectures.length;
 
   $('#app').innerHTML = `
   <div class="anim-in">
@@ -16,7 +21,7 @@ function viewHub() {
     <div class="view-head">
       <div>
         <h1>مساحة المذاكرة</h1>
-        <div class="mut">${S.lectures.length} مصادر مرفوعة · جاهز للمذاكرة والاختبار</div>
+        <div class="mut">${fmtArCount(lecCnt, 'مصدر', 'مصدران', 'مصادر', 'مصدر')} · ${fmtArCount(S.cards.length, 'نقطة', 'نقطتان', 'نقاط', 'نقطة')}</div>
       </div>
       <div class="flex">
         <button class="btn sm soft" id="btnExportPdf">${IC.pdf('sm')} <span>ملزمة PDF</span></button>
@@ -24,47 +29,48 @@ function viewHub() {
       </div>
     </div>
 
-    ${(() => {
-      const gCnt = getGroupCount(S.cards.length);
-      const doneG = Object.keys(S.groupDone).filter(k => +k < gCnt).length;
-      const donePct = gCnt ? Math.round((doneG / gCnt) * 100) : 0;
-      const lecCnt = S.lectures.length;
-      return `
-      <div class="hub-stats">
-        <div class="hub-stat accent"><small>إجمالي النقاط</small><b>${S.cards.length}</b></div>
-        <div class="hub-stat"><small>إنجاز المذاكرة</small><b>${donePct}%</b></div>
-        <div class="hub-stat"><small>المصادر</small><b>${lecCnt}</b></div>
-        <div class="hub-stat ${S.wrongIds.length ? 'warn' : ''}"><small>نقاط للمراجعة</small><b>${S.wrongIds.length}</b></div>
-      </div>`;
-    })()}
+    <div class="hub-stats">
+      <div class="hub-stat accent"><small>النقاط</small><b>${S.cards.length}</b></div>
+      <div class="hub-stat"><small>الإنجاز</small><b>${donePct}%</b></div>
+      <div class="hub-stat"><small>المحاضرات</small><b>${lecCnt}</b></div>
+      <div class="hub-stat ${S.wrongIds.length ? 'warn' : ''}"><small>أخطاء للمراجعة</small><b>${S.wrongIds.length}</b></div>
+    </div>
 
     <div class="mode-grid">
+      <button class="mode-tile rescue" id="goRescue">
+        <div class="mode-tile-top">
+          <div class="mode-ic">${IC.bolt('xl')}</div>
+          <span class="mode-tag">${lecCnt > 1 ? 'متوازن' : `أهم ${Math.min(20, S.cards.length)}`}</span>
+        </div>
+        <b>إنقاذ ليلة الامتحان</b>
+        <small>معلومة وتريكتها مع سؤال MCQ مباشر عليها</small>
+      </button>
+
       <button class="mode-tile" id="goStudy">
-        <div class="mode-ic">${IC.book('xl')}</div>
-        <b>المذاكرة</b>
-        <small>كروت بملء الشاشة مع تايمر جلسة وتصنيفات منظمة</small>
-        <span class="mode-tag">${getGroupCount(S.cards.length)} مجموعات · ${S.cards.length} نقطة</span>
+        <div class="mode-tile-top">
+          <div class="mode-ic">${IC.book('xl')}</div>
+          <span class="mode-tag">${fmtArCount(gCnt, 'جزء', 'جزآن', 'أجزاء', 'جزء')}</span>
+        </div>
+        <b>المذاكرة بالتسلسل</b>
+        <small>كروت شرح مرتبة حسب السلايدات مع تصنيفات وبحث</small>
       </button>
 
       <button class="mode-tile" id="goTrain">
-        <div class="mode-ic">${IC.target('xl')}</div>
+        <div class="mode-tile-top">
+          <div class="mode-ic">${IC.target('xl')}</div>
+          <span class="mode-tag">شرح فوري</span>
+        </div>
         <b>التدريب الذكي</b>
-        <small>أسئلة تعليمية مع شرح فوري ومساعدات فهم السؤال</small>
-        <span class="mode-tag">تعليمي · بدون ضغط</span>
+        <small>أسئلة بالترتيب مع كارت الشرح وترجمة السؤال</small>
       </button>
 
       <button class="mode-tile serious" id="goExams">
-        <div class="mode-ic">${IC.trophy('xl')}</div>
+        <div class="mode-tile-top">
+          <div class="mode-ic">${IC.trophy('xl')}</div>
+          <span class="mode-tag">بتايمر</span>
+        </div>
         <b>الامتحان الحقيقي</b>
-        <small>اختبار تقييمي جاد بتايمر عد تنازلي بدون تلميحات</small>
-        <span class="mode-tag">مستوى صعوبة · تايمر · تقرير ضعف</span>
-      </button>
-
-      <button class="mode-tile exam-pts" id="goExamPoints">
-        <div class="mode-ic">${IC.bolt('xl')}</div>
-        <b>نقاط الامتحان</b>
-        <small>شفرة السؤال + تريكات الدكاترة + افصل المتشابهات بفهم سريع</small>
-        <span class="mode-tag">موزعة على ${getGroupCount(S.cards.length)} أجزاء</span>
+        <small>تقييم شامل متدرج الصعوبة مع تقرير نقاط الضعف</small>
       </button>
     </div>
   </div>`;
@@ -74,8 +80,7 @@ function viewHub() {
   $('#goStudy').onclick = () => goView('rev_groups');
   $('#goTrain').onclick = () => goView('train_setup');
   $('#goExams').onclick = () => goView('exams_list');
-  $('#goExamPoints').onclick = () => goView('exam_points');
-
+  $('#goRescue').onclick = () => goView('rescue');
 
   if ($('#btnResQ')) {
     $('#btnResQ').onclick = () => {

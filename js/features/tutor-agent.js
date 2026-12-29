@@ -1,13 +1,46 @@
 /* ==================== SMART TUTOR MULTI-TURN STREAMING CHAT ENGINE ==================== */
-const TUTOR_SYSTEM_PROMPT = `You are a sharp, friendly Egyptian medical & physiotherapy tutor (like ChatGPT when asked directly — clear, helpful, zero fluff).
-A student is looking at a card/slide and wants quick, real understanding.
+const TUTOR_SYSTEM_PROMPT = `You are an exceptional, warm Egyptian university professor & medical/physiotherapy tutor (matching ChatGPT's best teaching clarity) explaining a concept to a 1st-year student who is struggling to understand it.
 
-STRICT STYLE RULES:
-1. NO CHATTINESS & NO FLUFF: Skip long greetings or repetitive filler. Go straight to the point in 3 to 5 crisp lines or short bullets.
-2. For math/biostats/formulas/numbers: show the formula/rule, given values/steps, and a clear worked example in plain text (no markdown backticks or asterisks).
-3. For anatomy/physiology pathways: show the clear sequence/chain step-by-step and what happens when disrupted.
-4. Speak natural Egyptian Arabic with clean English medical/math terms (no Arabic transliteration of English terms, no clutter parentheses).
-5. NEVER use **, *, #, or backticks.`;
+TEACHING METHOD (FOLLOW THIS FLOW):
+1. Start directly with the core idea in super simple Egyptian Arabic + a quick everyday analogy so the student's brain clicks immediately ("تخيل معايا...").
+2. Break down the mechanism, formula, or steps clearly using numbered points (1. 2. 3.) or short bullets (- ) with **bold** for key concepts.
+3. Give a concrete, crystal-clear example (numerical worked example for biostats/physics, or real body/clinical example for anatomy/physiology).
+4. Keep English medical/scientific terms cleanly in English letters without clunky parentheses or Arabic transliteration.
+5. Take the space you need to make the student TRULY understand — never give cryptic, rushed, or surface-level answers.
+6. ARABIC/ENGLISH SPACING: ALWAYS put a clear space between Arabic words/articles and English terms (write "الـ Mean" or "قيمة Mean", never "الـMean"). Keep stat comparisons like "p < 0.05" or "r = 0.3" clean.
+7. FORMATTING ALLOWED: Use ### for short section headings, **bold** for key concepts, numbered lists (1. 2. 3.), bullet lists (- ), compact Markdown tables (| Col | Col |), and [FORMULA: ...] on its own line for equations.`;
+
+/* Dedicated smarter model chain for Ask/Tutor (prioritizes full Flash / GPT-4o-mini over Lite for deeper teaching) */
+function getTutorRouteChain() {
+  const mode = cfg.engineMode || 'dual_auto';
+  const hasOr = !!(cfg.orKey || '').trim();
+  const hasGem = !!(cfg.gemKey || '').trim();
+
+  const orSmart = hasOr ? [
+    { prov: 'or', model: 'google/gemini-2.5-flash' },
+    { prov: 'or', model: 'openai/gpt-4o-mini' },
+    ...getTextRouteChain().filter(r => r.prov === 'or')
+  ] : [];
+  const gemSmart = hasGem ? [
+    { prov: 'gem', model: 'gemini-2.5-flash' },
+    { prov: 'gem', model: 'gemini-3.1-flash-lite-preview' },
+    { prov: 'gem', model: 'gemini-2.5-flash-lite' },
+    ...getTextRouteChain().filter(r => r.prov === 'gem')
+  ] : [];
+
+  const dedup = (arr) => {
+    const seen = new Set();
+    return arr.filter(r => {
+      const k = `${r.prov}:${r.model}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  if (mode === 'openrouter_only') return dedup(orSmart.length ? orSmart : gemSmart);
+  if (mode === 'gemini_only') return dedup(gemSmart.length ? gemSmart : orSmart);
+  return dedup([...orSmart, ...gemSmart]);
+}
 
 async function streamOpenRouterTutor(model, messages, maxTok, timeoutMs, onDelta) {
   const key = (cfg.orKey || '').trim();
@@ -28,7 +61,7 @@ async function streamOpenRouterTutor(model, messages, maxTok, timeoutMs, onDelta
       body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: maxTok, stream: true })
     });
     if (res.status === 401 || res.status === 402) {
-      modelCooldowns['or:' + model] = Date.now() + 300000;
+      modelCooldowns['or:__all__'] = Date.now() + 300000;
       throw new Error('تعذر استخدام OpenRouter');
     }
     if (res.status === 429 || res.status >= 500 || res.status === 404) {
@@ -56,14 +89,14 @@ async function streamOpenRouterTutor(model, messages, maxTok, timeoutMs, onDelta
           const chunk = obj.choices?.[0]?.delta?.content || '';
           if (chunk) {
             full += chunk;
-            onDelta(cleanTxt(full));
+            onDelta(full);
           }
           if (obj.usage) trackUsage(model, obj.usage.prompt_tokens || 0, obj.usage.completion_tokens || 0);
         } catch {}
       }
     }
     if (!full.trim()) throw new Error('رد فارغ');
-    return cleanTxt(full);
+    return full.trim();
   } finally {
     clearTimeout(tid);
   }
@@ -91,8 +124,8 @@ async function streamDirectGeminiTutor(model, messages, maxTok, timeoutMs, onDel
       body: JSON.stringify(body)
     });
     if (res.status === 401 || res.status === 403) {
-      modelCooldowns['gem:' + model] = Date.now() + 300000;
-      throw new Error('مفتاح Gemini المباشر غير صالح');
+      modelCooldowns['gem:__all__'] = Date.now() + 300000;
+      throw new Error('تعذر التحقق من مفتاح Gemini (تأكد من الصلاحية)');
     }
     if (res.status === 429 || res.status >= 500 || res.status === 404) {
       modelCooldowns['gem:' + model] = Date.now() + 15000;
@@ -119,7 +152,7 @@ async function streamDirectGeminiTutor(model, messages, maxTok, timeoutMs, onDel
           const chunk = obj.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
           if (chunk) {
             full += chunk;
-            onDelta(cleanTxt(full));
+            onDelta(full);
           }
           if (obj.usageMetadata) {
             trackUsage(model, obj.usageMetadata.promptTokenCount || 0, obj.usageMetadata.candidatesTokenCount || 0);
@@ -128,21 +161,21 @@ async function streamDirectGeminiTutor(model, messages, maxTok, timeoutMs, onDel
       }
     }
     if (!full.trim()) throw new Error('رد فارغ');
-    return cleanTxt(full);
+    return full.trim();
   } finally {
     clearTimeout(tid);
   }
 }
 
 async function callTutorChatStream(messages, onDelta, maxTok = 750, timeoutMs = 28000) {
-  const routes = getTextRouteChain();
+  const routes = getTutorRouteChain();
   if (!routes.length) throw new Error('أضف مفتاح API واحد على الأقل في الإعدادات');
 
   let lastErr = null;
   for (let pass = 0; pass < 2; pass++) {
     const now = Date.now();
     const candidates = pass === 0
-      ? routes.filter(r => !modelCooldowns[`${r.prov}:${r.model}`] || now >= modelCooldowns[`${r.prov}:${r.model}`])
+      ? routes.filter(r => isRouteAvailable(r, now))
       : routes;
     const runList = candidates.length ? candidates : routes;
 
@@ -193,13 +226,76 @@ function saveTutorChatsToDB() {
 }
 
 function formatTutorText(text) {
-  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
-  return lines.map(line => {
-    if (/^[•\-–]\s+/.test(line)) {
-      return `<div class="t-bullet"><span>•</span><div>${fmtAr(line.replace(/^[•\-–]\s+/, ''))}</div></div>`;
+  let raw = String(text || '').replace(/\r/g, '').trim();
+  if (!raw) return '';
+
+  // Extract fenced code/math blocks or $$...$$ into clean LTR formula blocks
+  const blocks = [];
+  const stashBlock = (content) => {
+    const idx = blocks.length;
+    blocks.push(`<div class="t-formula en">${escKeepMd(content.trim())}</div>`);
+    return `\n\u0005BLOCK_${idx}\u0006\n`;
+  };
+  raw = raw.replace(/```(?:\w+)?\n([\s\S]*?)```/g, (_, code) => stashBlock(code));
+  raw = raw.replace(/\$\$([\s\S]*?)\$\$/g, (_, eq) => stashBlock(eq));
+
+  const renderInline = (str) => {
+    const cleanStr = str.replace(/`/g, '');
+    const parts = cleanStr.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map(p => {
+      if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
+        return `<strong class="t-bold">${fmtAr(p.slice(2, -2))}</strong>`;
+      }
+      return fmtAr(p);
+    }).join('');
+  };
+
+  const lines = raw.split('\n').map(l => l.trim());
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line) { i++; continue; }
+
+    const bMatch = line.match(/^\u0005BLOCK_(\d+)\u0006$/);
+    if (bMatch) { out.push(blocks[Number(bMatch[1])] || ''); i++; continue; }
+
+    const formM = line.match(/^\[FORMULA:\s*(.+?)\]$/i);
+    if (formM) { out.push(`<div class="t-formula en">${escKeepMd(formM[1])}</div>`); i++; continue; }
+
+    if (/^[-*_]{3,}$/.test(line)) { out.push('<hr class="t-hr">'); i++; continue; }
+
+    // Markdown table support (| A | B |)
+    if (line.includes('|') && i + 1 < lines.length && /^\|?[\s:\-]+\|[\s:\-|]+\|?$/.test(lines[i + 1])) {
+      const parseRow = r => r.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const headers = parseRow(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].includes('|')) {
+        bodyRows.push(parseRow(lines[i]));
+        i++;
+      }
+      out.push(`<div class="t-tbl-wrap"><table class="t-tbl"><thead><tr>${headers.map(h => `<th>${renderInline(h)}</th>`).join('')}</tr></thead><tbody>${bodyRows.map(r => `<tr>${r.map(c => `<td>${renderInline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
     }
-    return `<p style="margin:0 0 7px">${fmtAr(line)}</p>`;
-  }).join('');
+
+    if (/^#{1,4}\s+/.test(line)) {
+      out.push(`<div class="t-heading">${renderInline(line.replace(/^#{1,4}\s+/, ''))}</div>`);
+      i++; continue;
+    }
+    const numM = line.match(/^(\d+)[\.\-\)]\s+(.*)$/);
+    if (numM) {
+      out.push(`<div class="t-bullet num"><span>${numM[1]}.</span><div>${renderInline(numM[2])}</div></div>`);
+      i++; continue;
+    }
+    if (/^[•\-–*]\s+/.test(line)) {
+      out.push(`<div class="t-bullet"><span>•</span><div>${renderInline(line.replace(/^[•\-–*]\s+/, ''))}</div></div>`);
+      i++; continue;
+    }
+    out.push(`<p class="t-p">${renderInline(line)}</p>`);
+    i++;
+  }
+  return out.join('');
 }
 
 function getRawSlideForCard(c) {
@@ -334,7 +430,7 @@ function toggleTutorVoice() {
 }
 
 function openTutorForCard(cardId, initialQuestion = '') {
-  const card = S.cards.find(c => c.id === cardId) || getTrickCards(S.kb).find(c => c.id === cardId) || getCompCards(S.kb).find(c => c.id === cardId);
+  const card = S.cards.find(c => c.id === cardId) || (typeof getTrickCards === 'function' ? getTrickCards(S.kb).find(c => c.id === cardId) : null) || getCompCards(S.kb).find(c => c.id === cardId);
   if (!card) return;
   activeTutorCard = card;
   tutorDraft = '';
@@ -343,7 +439,7 @@ function openTutorForCard(cardId, initialQuestion = '') {
   if (!Array.isArray(tutorChats[chatKey]) || !tutorChats[chatKey].length) {
     tutorChats[chatKey] = [{
       role: 'assistant',
-      text: `أهلاً بيك! أنا معاك في "${card.title}"${card.slide ? ` (Slide ${card.slide})` : ''} وشايف السلايد اللي قبلها واللي بعدها وفهرس المحاضرة.\nاكتب أو سجّل سؤالك بالمايك وهرد عليك فوراً.`
+      text: `معاك في "${card.title}"${card.slide ? ` (S${card.slide})` : ''}. اسألني أي حاجة محتاج تفهمها.`
     }];
     saveTutorChatsToDB();
   }
@@ -387,7 +483,7 @@ function renderTutorOverlay() {
         <div class="tutor-avatar">${IC.msg('sm')}</div>
         <div style="overflow:hidden">
           <div class="tutor-title">${esc(c.title)}</div>
-          <div class="mut" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.trickObj ? 'تريكة امتحان · ذاكرة محفوظة' : (c.compObj ? 'مقارنة شاملة' : `${esc(c.lecName)} · Slide ${c.slide} · ذاكرة محفوظة`)}</div>
+          <div class="mut" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.compObj ? 'مقارنة شاملة' : `${esc(String(c.lecName||'').replace(/\s*\(\d+[–-]\d+\)\s*$/, '').trim())} · S${c.slide}`}</div>
         </div>
       </div>
       <div class="flex" style="gap:6px;flex-shrink:0">
@@ -411,14 +507,15 @@ function renderTutorOverlay() {
 
     <div class="tutor-foot">
       <div class="tutor-chips">
-        <button class="t-chip" data-tchip="simplify" ${tutorBusy ? 'disabled' : ''}>بسّطهالي بمثال</button>
-        <button class="t-chip" data-tchip="connect" ${tutorBusy ? 'disabled' : ''}>اربطها باللي قبلها واللي بعدها</button>
-        <button class="t-chip" data-tchip="full_slide" ${tutorBusy ? 'disabled' : ''}>لخّص السلايد كاملة</button>
-        ${hasRaw ? `<button class="t-chip" data-tchip="show_raw" ${tutorBusy ? 'disabled' : ''}>نص السلايد الأصلي</button>` : ''}
+        <button class="t-chip" data-tchip="zero" ${tutorBusy ? 'disabled' : ''}>من الصفر</button>
+        <button class="t-chip" data-tchip="simplify" ${tutorBusy ? 'disabled' : ''}>مثال عملي</button>
+        <button class="t-chip" data-tchip="exam" ${tutorBusy ? 'disabled' : ''}>سؤال امتحان</button>
+        <button class="t-chip" data-tchip="connect" ${tutorBusy ? 'disabled' : ''}>اربطها بالمحاضرة</button>
+        ${hasRaw ? `<button class="t-chip" data-tchip="show_raw" ${tutorBusy ? 'disabled' : ''}>نص السلايد</button>` : ''}
       </div>
       <form class="tutor-form" id="tutorForm">
         ${hasSpeech ? `<button type="button" class="ibtn icon-only mic-btn ${tutorRecordingIntent ? 'recording' : ''}" id="btnTutorMic" title="${tutorRecordingIntent ? 'إيقاف التسجيل' : 'تسجيل صوتي'}">${IC.mic('sm')}</button>` : ''}
-        <textarea id="tutorInput" rows="1" placeholder="اكتب سؤالك (يمكنك النزول لسطر جديد) أو سجّل بالمايك..." enterkeyhint="enter" ${tutorBusy ? 'disabled' : ''}>${esc(tutorDraft)}</textarea>
+        <textarea id="tutorInput" rows="1" placeholder="اسأل هنا أو سجّل بالمايك..." enterkeyhint="enter" ${tutorBusy ? 'disabled' : ''}>${esc(tutorDraft)}</textarea>
         <button type="submit" class="btn sm" id="tutorSendBtn" ${tutorBusy ? 'disabled' : ''}>إرسال</button>
       </form>
     </div>
@@ -480,7 +577,7 @@ function handleTutorChip(type) {
 
   if (type === 'show_raw') {
     const raw = getRawSlideForCard(c);
-    tutorChats[chatKey].push({ role: 'user', text: 'اعرض نص السلايد الأصلي' });
+    tutorChats[chatKey].push({ role: 'user', text: 'اعرض نص السلايد' });
     tutorChats[chatKey].push({
       role: 'assistant',
       raw: !!raw,
@@ -491,18 +588,23 @@ function handleTutorChip(type) {
     return;
   }
 
+  if (type === 'zero') {
+    sendTutorMessage('اشرحلي الفكرة دي من الصفر كأني طالب سنة أولى وأول مرة أسمع عنها — ابدأ بتشبيه بسيط من الحياة وبعدين اشرحها خطوة بخطوة.');
+    return;
+  }
+
   if (type === 'simplify') {
-    sendTutorMessage('اديني مثال عملي أو رقمي واضح يثبّت الفكرة دي في 4 سطور من غير تطويل.');
+    sendTutorMessage('اديني مثال عملي واضح من الحياة (أو مسألة محلولة بالأرقام خطوة بخطوة لو فيها حسابات) عشان الفكرة تثبت في دماغي.');
+    return;
+  }
+
+  if (type === 'exam') {
+    sendTutorMessage('النقطة دي بتيجي إزاي في الامتحان (MCQ أو Case)؟ وإيه الفخ اللي الدكاترة بيوقعوا فيه الطلبة؟');
     return;
   }
 
   if (type === 'connect') {
-    sendTutorMessage('اربطلي المعلومة دي بالسلايد اللي قبلها والسلايد اللي بعدها عشان أفهم التسلسل في المحاضرة.');
-    return;
-  }
-
-  if (type === 'full_slide') {
-    sendTutorMessage('لخّصلي السلايد دي بالتسلسل (القانون أو الفكرة ← الخطوات/المسار ← النقطة المهمة في الامتحان) باختصار واضح.');
+    sendTutorMessage('اربطلي المعلومة دي بالسلايد اللي قبلها والسلايد اللي بعدها عشان أفهم الصورة الكاملة والتسلسل في المحاضرة.');
   }
 }
 
@@ -554,7 +656,7 @@ async function sendTutorMessage(userText) {
         bubble.innerHTML = formatTutorText(partialText);
         if (body && nearBottom) body.scrollTop = body.scrollHeight;
       }
-    }, 620, 28000);
+    }, 1500, 38000);
 
     botMsg.text = reply;
     saveTutorChatsToDB();

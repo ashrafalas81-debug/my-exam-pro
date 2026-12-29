@@ -37,10 +37,8 @@ const SlideRenderer = (() => {
   }
 
   function resolveBinKey(lecId) {
-    if (!S.pdfBinKeys) return '';
-    if (S.pdfBinKeys[lecId]) return S.pdfBinKeys[lecId];
-    const keys = Object.values(S.pdfBinKeys).filter(Boolean);
-    return keys.length === 1 ? keys[0] : '';
+    if (!S.pdfBinKeys || !lecId) return '';
+    return S.pdfBinKeys[lecId] || '';
   }
 
   async function getSlideUrl(lecId, slideNum, scale = null) {
@@ -98,17 +96,12 @@ const SlideRenderer = (() => {
           slot.classList.add('hide');
           return;
         }
-        const cardId = slot.closest('.ccard[data-card-id]')?.dataset.cardId || '';
-        const inkSvg = (typeof renderInkSvgOverlay === 'function') ? renderInkSvgOverlay(lec, slide, cardId) : '';
         slot.innerHTML = `
           <div class="live-slide-bar">
             <span>السلايد الأصلية · Slide ${slide}</span>
-            <span class="live-slide-zoom-hint">اضغط للتكبير أو الرسم ✏️</span>
+            <span class="live-slide-zoom-hint">اضغط للتكبير</span>
           </div>
-          <div class="live-slide-media">
-            <img src="${finalUrl}" alt="Slide ${slide}" loading="lazy">
-            ${inkSvg}
-          </div>`;
+          <img src="${finalUrl}" alt="Slide ${slide}" loading="lazy">`;
         slot.classList.remove('loading');
       });
     });

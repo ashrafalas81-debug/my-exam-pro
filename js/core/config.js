@@ -25,7 +25,6 @@ const IC = {
   refresh: (c='') => svg('<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>', c),
   bulb: (c='') => svg('<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>', c),
   msg: (c='') => svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', c),
-  bookmark: (c='') => svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>', c),
   file: (c='') => svg('<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>', c),
   image: (c='') => svg('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>', c),
   search: (c='') => svg('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>', c),
@@ -36,7 +35,6 @@ const IC = {
   moon: (c='') => svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>', c),
   alert: (c='') => svg('<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>', c),
   logOut: (c='') => svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', c),
-  home: (c='') => svg('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>', c),
   mic: (c='') => svg('<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>', c),
   vol: (c='') => svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>', c),
   translate: (c='') => svg('<path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/>', c)
@@ -55,31 +53,32 @@ const ARCHIVE_LIMIT = 15;
 const ALLOWED_EXTS = ['pdf', 'pptx', 'docx', 'txt', 'md', 'jpg', 'jpeg', 'png', 'webp'];
 
 const DEFAULT_CFG = {
-  engineMode: 'dual_auto',
+  engineMode: 'gemini_only',
   orKey: (window.__MIA_SECRETS__ && window.__MIA_SECRETS__.orKey) || '',
   gemKey: (window.__MIA_SECRETS__ && window.__MIA_SECRETS__.gemKey) || '',
   orPrimary: 'google/gemini-3.1-flash-lite-preview',
   orFallback1: 'google/gemini-2.5-flash-lite',
-  orFallback2: 'openai/gpt-oss-120b',
+  orFallback2: 'google/gemini-2.5-flash',
   orFallback3: 'openai/gpt-4o-mini',
-  gemPrimary: 'gemini-flash-lite-latest',
-  gemFallback1: 'gemini-3.1-flash-lite-preview',
-  gemFallback2: 'gemini-3.5-flash',
+  gemPrimary: 'gemini-3.1-flash-lite-preview',
+  gemFallback1: 'gemini-2.5-flash-lite',
+  gemFallback2: 'gemini-2.5-flash',
+  gemFallback3: 'gemini-flash-lite-latest',
   orVisionPrimary: 'google/gemini-3.1-flash-lite-preview',
   orVisionFallback1: 'google/gemini-2.5-flash-lite',
-  orVisionFallback2: 'openai/gpt-4o-mini'
+  orVisionFallback2: 'google/gemini-2.5-flash'
 };
 
 const MODEL_PRICING = {
+  'gemini-3.1-flash-lite-preview': { in: 0.25, out: 1.50 },
+  'gemini-2.5-flash-lite': { in: 0.10, out: 0.40 },
+  'gemini-2.5-flash': { in: 0.15, out: 0.60 },
+  'gemini-flash-lite-latest': { in: 0.075, out: 0.30 },
+  'gemini-3.5-flash': { in: 0.15, out: 0.60 },
   'google/gemini-3.1-flash-lite-preview': { in: 0.25, out: 1.50 },
   'google/gemini-2.5-flash-lite': { in: 0.10, out: 0.40 },
-  'google/gemini-3.5-flash-lite': { in: 0.30, out: 2.50 },
   'google/gemini-2.5-flash': { in: 0.15, out: 0.60 },
-  'openai/gpt-4o-mini': { in: 0.15, out: 0.60 },
-  'openai/gpt-oss-120b': { in: 0.03, out: 0.19 },
-  'gemini-flash-lite-latest': { in: 0.075, out: 0.30 },
-  'gemini-3.1-flash-lite-preview': { in: 0.25, out: 1.50 },
-  'gemini-3.5-flash': { in: 0.15, out: 0.60 }
+  'openai/gpt-4o-mini': { in: 0.15, out: 0.60 }
 };
 
 let adminUsage = { promptTokens: 0, completionTokens: 0, calls: 0, usd: 0 };

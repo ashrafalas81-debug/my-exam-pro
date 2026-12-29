@@ -41,7 +41,7 @@ const SYSTEM_PROMPT = `You are a brilliant, friendly Egyptian medical & physioth
 TEACHING PHILOSOPHY (NON-NEGOTIABLE):
 1. NEVER write robotic, dry, or literal translations of English sentences.
 2. Explain EVERY concept in warm, natural, crystal-clear Egyptian Arabic so a first-time student truly understands WHAT it is, HOW/WHY it works, and can picture it easily (give a quick real-body or everyday example whenever helpful).
-3. Keep ALL English medical/scientific terms cleanly in English letters inside the Arabic explanation WITHOUT wrapping them in unnecessary parentheses, and never transliterate them into Arabic letters.
+3. Keep ALL English medical/scientific terms cleanly in English letters inside the Arabic explanation WITHOUT wrapping them in unnecessary parentheses, never transliterate them into Arabic letters, and ALWAYS leave a space between Arabic prefixes/words and English terms (e.g. "الـ Clavicle" not "الـClavicle").
 4. Merge closely related sub-points on the same slide into ONE rich, coherent study note instead of splitting one idea into 4 tiny fragmented cards.
 5. NEVER output markdown symbols (*, #, backticks).
 6. For MCQ options: NEVER add "A)", "B)", "C)", "D)" prefixes.`;
@@ -49,6 +49,14 @@ TEACHING PHILOSOPHY (NON-NEGOTIABLE):
 const OR_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const GEM_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const modelCooldowns = {};
+function isRouteAvailable(route, now = Date.now()) {
+  if (!route) return false;
+  const provKey = `${route.prov}:__all__`;
+  if (modelCooldowns[provKey] && now < modelCooldowns[provKey]) return false;
+  const modKey = `${route.prov}:${route.model}`;
+  if (modelCooldowns[modKey] && now < modelCooldowns[modKey]) return false;
+  return true;
+}
 
 function getTextRouteChain() {
   const mode = cfg.engineMode || 'dual_auto';
@@ -59,7 +67,7 @@ function getTextRouteChain() {
     ? [...new Set([cfg.orPrimary, cfg.orFallback1, cfg.orFallback2, cfg.orFallback3].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'or', model: m }))
     : [];
   const gemRoutes = hasGem
-    ? [...new Set([cfg.gemPrimary, cfg.gemFallback1, cfg.gemFallback2].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'gem', model: m }))
+    ? [...new Set([cfg.gemPrimary, cfg.gemFallback1, cfg.gemFallback2, cfg.gemFallback3].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'gem', model: m }))
     : [];
 
   if (mode === 'openrouter_only') return orRoutes.length ? orRoutes : gemRoutes;
@@ -77,7 +85,7 @@ function getVisionRouteChain() {
     ? [...new Set([cfg.orVisionPrimary, cfg.orVisionFallback1, cfg.orVisionFallback2].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'or', model: m }))
     : [];
   const gemVis = hasGem
-    ? [...new Set([cfg.gemPrimary, cfg.gemFallback1].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'gem', model: m }))
+    ? [...new Set([cfg.gemPrimary, cfg.gemFallback1, cfg.gemFallback2].map(m => (m || '').trim()).filter(Boolean))].map(m => ({ prov: 'gem', model: m }))
     : [];
 
   if (mode === 'openrouter_only') return orVis.length ? orVis : gemVis;
@@ -114,7 +122,7 @@ async function callOpenRouterModel(model, messages, json, maxTok, timeoutMs = 18
     res = await fetchTimeout(OR_ENDPOINT, { method: 'POST', headers, body: JSON.stringify(body) }, timeoutMs);
   }
   if (res.status === 401 || res.status === 402) {
-    modelCooldowns['or:' + model] = Date.now() + 300000;
+    modelCooldowns['or:__all__'] = Date.now() + 300000;
     throw new Error('تعذر استخدام OpenRouter — جاري التحويل للمفتاح البديل');
   }
   if (res.status === 429 || res.status >= 500 || res.status === 404) {
@@ -151,12 +159,16 @@ async function callDirectGeminiModel(model, sysText, userParts, json, maxTok, ti
   }, timeoutMs);
 
   if (res.status === 401 || res.status === 403) {
-    modelCooldowns['gem:' + model] = Date.now() + 300000;
-    throw new Error('مفتاح Gemini المباشر غير صالح — جاري التحويل');
+    modelCooldowns['gem:__all__'] = Date.now() + 300000;
+    throw new Error('تعذر التحقق من مفتاح Gemini (تأكد من الصلاحية أو الرصيد)');
   }
-  if (res.status === 429 || res.status >= 500 || res.status === 404) {
+  if (res.status === 429) {
+    modelCooldowns['gem:' + model] = Date.now() + 18000;
+    throw new Error('تجاوز حد الطلبات أو الرصيد مؤقتاً — حاول بعد قليل');
+  }
+  if (res.status >= 500 || res.status === 404) {
     modelCooldowns['gem:' + model] = Date.now() + (res.status === 404 ? 120000 : 12000);
-    throw new Error('ضغط مؤقت على Gemini المباشر');
+    throw new Error('ضغط مؤقت على سيرفر الذكاء الاصطناعي');
   }
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error('تعذر الاتصال بسيرفر Gemini');
@@ -186,7 +198,7 @@ async function callAI(prompt, json = true, maxTok = 3800, onWait = null, timeout
   for (let pass = 0; pass < 2; pass++) {
     const now = Date.now();
     const candidates = pass === 0
-      ? routes.filter(r => !modelCooldowns[`${r.prov}:${r.model}`] || now >= modelCooldowns[`${r.prov}:${r.model}`])
+      ? routes.filter(r => isRouteAvailable(r, now))
       : routes;
     const runList = candidates.length ? candidates : routes;
     for (let i = 0; i < runList.length; i++) {

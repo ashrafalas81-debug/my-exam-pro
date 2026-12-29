@@ -4,7 +4,7 @@ async function ocrSlideSmart(b64, slideNum, lecName) {
   const promptTxt = `Extract ALL examinable text, diagram labels, and anatomical terms from Slide ${slideNum} of "${lecName}". If there is any table, format it as rows with cells separated by " | " (one row per line) instead of prose. Plain English only. If blank or decorative logo only, reply "NONE".`;
   let lastErr = null;
   for (const route of routes) {
-    if (modelCooldowns[`${route.prov}:${route.model}`] && Date.now() < modelCooldowns[`${route.prov}:${route.model}`]) continue;
+    if (!isRouteAvailable(route)) continue;
     try {
       let txt = '';
       if (route.prov === 'or') {
@@ -36,7 +36,7 @@ async function checkAnswerNotVisible(figCropB64, questionText, correctAnswerText
   if (!routes.length || !figCropB64) return false;
   const promptTxt = `Look at this diagram crop. Question: "${questionText}". Correct answer: "${correctAnswerText}". Is the correct answer written, labeled, or directly readable in the image? Reply ONLY "YES" or "NO".`;
   for (const route of routes) {
-    if (modelCooldowns[`${route.prov}:${route.model}`] && Date.now() < modelCooldowns[`${route.prov}:${route.model}`]) continue;
+    if (!isRouteAvailable(route)) continue;
     try {
       const txt = route.prov === 'or'
         ? await callOpenRouterModel(route.model, [{ role: 'user', content: [{ type: 'text', text: promptTxt }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + figCropB64 } }] }], false, 10, 12000)
